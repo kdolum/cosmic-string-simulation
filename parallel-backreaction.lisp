@@ -1640,6 +1640,24 @@
 	   2.0
 	   gnuplot-keys)))
 
+(defun plot-backreaction-radiation-spectrum-compare (directory step extensions &rest gnuplot-keys)
+    (let* ((*backreaction-filename-digits* (find-backreaction-digits directory))
+	   (base (backreaction-momentum-filename directory step)))
+      (loop for extension in extensions
+	    collect (with-open-file (stream (format nil "~A~A" base extension))
+		      (map 'vector #'4vector-t (read stream)))
+	    into spectra
+	    finally
+	    (apply #'gnuplot (length spectra) (loop for spectrum in spectra maximize (length spectrum))
+		   #'(lambda (plot point)
+		       (if (eq point :title)
+			   (nth plot extensions)
+			 (values (expt 2.0 point) (aref (nth plot spectra) point))))
+		   :logscale '(:x :y)
+		   :prelude (format nil "set format '%h'~%")
+		   :title (format nil "Step ~D" step)
+		   gnuplot-keys))))
+
 (defun get-cusp-power (directory step)
   (total-cusp-gravitational-power-coefficient
    (let ((*backreaction-filename-digits* (find-backreaction-digits directory)))
@@ -1907,6 +1925,32 @@
 		   table)
 	  (return (sort result #'< :key #'car)))
 	  ))
+
+;;Just return a list of (set number step)
+(defun read-steps-file-1
+    (&optional (file "/cluster/tufts/strings/backreaction/6-loops_step-evap_no-majors_250to400.dat"))
+  (with-open-file (stream file)
+    (loop for line = (read-line stream nil)
+	  while line
+	  for (set number step) = (with-input-from-string (scanner line)
+				    (loop repeat 3 collect (read scanner)))
+	  collect (list set number (if (= step 1) 0 step)))))
+
+(defun backreaction-compute-radiation-steps
+    (&key (split-levels 0) submit
+	  (file "/cluster/tufts/strings/backreaction/6-loops_step-evap_no-majors_250to400.dat"))
+  (loop with data = (read-steps-file-1 file)
+	while data
+	for (set number step) = (pop data)
+	repeat 1
+	for steps = (cons step		;Get rest of steps for this set/number
+			  (loop while data
+				for (new-set new-number new-step) = (car data)
+				while (and (= new-set set) (= new-number number))
+				collect new-step
+				do (pop data)))
+	do (backreaction-compute-radiation (format nil "/cluster/tufts/strings/backreaction/~D/~D" set number)
+					   :steps steps :split-levels split-levels :submit submit)))
 
 (defun list-backreaction-cusp-significance (&optional (directory "/cluster/tufts/strings/backreaction/6"))
   (loop for (percentage . items) in (read-steps-file)
