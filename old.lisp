@@ -3038,3 +3038,26 @@ unset key~%unset colorbox~%unset ztics~%" contours)
 		   (list b-hats-data "B" style))))
 	 :loop t
 	 keys))
+
+;;Test for fraction of power from cross term
+(defvar *ignore-gravitational-radiation-cross-term* nil)
+
+(defun process-gravitational-wave (wavex wavey n)
+  (declare (type (simple-array double-float (*)) wavex wavey))
+  (let ((perp2spec (make-array n :element-type 'double-float))
+	(xyspec (make-array n :element-type 'double-float)))
+    (setf (aref perp2spec 0) 0.0
+	  (aref xyspec 0) 0.0)
+    (loop for j from 1 below n
+	  for jj = (* 2 j)
+	  do (setf (aref perp2spec j)	;find Fourier spectra for |I_perp|^2 (or J) 
+		   (/ (+ (expt (aref wavex jj) 2) (expt (aref wavex (1+ jj)) 2)
+			 (expt (aref wavey jj) 2) (expt (aref wavey (1+ jj)) 2))
+		      4 pi pi j j))
+	  ;;find Fourier spectra for Im(I_xI_y^*) (or J)
+	  unless *ignore-gravitational-radiation-cross-term*
+	  do (setf (aref xyspec j)
+		   (/ (- (* (aref wavex jj) (aref wavey (1+ jj)))
+			 (* (aref wavex (1+ jj)) (aref wavey jj))) 4 pi pi j j)
+		   ))
+    (values perp2spec xyspec)))
