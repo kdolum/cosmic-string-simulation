@@ -105,6 +105,21 @@
 		  :end end
 		  )))
 
+;;Creates single diamond from element i-a of a-hats and element i-b of b-hats (February 2025, debugging purposes):
+(defun create-single-diamond (a-hats a-dsigmas b-hats b-dsigmas i-a i-b)
+  (let* ((left (make-zero-4vector))
+	 (a-prime (4vector-scale (3to4vector (aref a-hats i-a) 1.0) (/ (aref a-dsigmas i-a) 2)))
+	 (b-prime (4vector-scale (3to4vector (aref b-hats i-b) 1.0) (/ (aref b-dsigmas i-b) 2)))
+	 (start (standardize-position (4vector- left a-prime)))
+	 (right (standardize-position (4vector+ start b-prime)))
+	 (end (standardize-position (4vector+ left b-prime))))
+         (make-diamond :start start
+		  :left left
+		  :right right
+		  :end end
+		  )))
+
+
 (mirror-images
 ;;Builds a south diamond and links it to the rest of the worldsheet already constructed
 (defun build-south-east-diamond (diamond a-hats a-sigmas a-index &key small-l)

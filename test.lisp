@@ -138,10 +138,18 @@
 
 (defun setup-circle (&optional (points 20))
   (make-test-string
-   #'(lambda (sigma) (make-3vector (cos sigma) (sin sigma) 0.0))
+   #'(lambda (sigma) (make-3vector (* 1 (cos (/ sigma 1))) (* 1 (sin (/ sigma 1))) 0.0))
    #'(lambda (sigma) (declare (ignore sigma)) zero-3vector)
-   (* 2 pi)
+   (* 1 (* 2 pi))
    points))
+
+(defun setup-circle-kr (&optional (points 20))	;Same as SETUP-CIRCLE, but we can choose the initial radius of the circular loop. 
+  (let ((R0 1.0))
+   (make-test-string
+    #'(lambda (sigma) (make-3vector (* R0 (cos (/ sigma R0))) (* R0 (sin (/ sigma R0))) 0.0))
+    #'(lambda (sigma) (declare (ignore sigma)) zero-3vector)
+    (* R0 (* 2 pi))
+    points)))
 
 (defun setup-links (&optional (points 16))
   (make-test-string
@@ -477,6 +485,8 @@
 (define-simulate-argument usage-report nil) ;Report memory usage periodically
 (define-simulate-argument energy-report nil) ;Report energy in initial and final string.
 
+;(define-simulate-argument switch-time)	;Turn on backreaction for current-time greater than switch-time
+
 ;;Dump control.
 (define-simulate-argument dump-times nil) ;List of times at which to do full dumps (including lengths)
 (define-simulate-argument length-times nil) ;List of times at which to dump lengths
@@ -503,6 +513,8 @@
 (define-simulate-argument all-bhs nil)
 (define-simulate-argument bh-probability nil double-float)
 
+;To save old diamonds:
+;(define-simulate-argument save-old *save-old-diamonds*)
 
 ;;Return ordered list of (TIME ONLY-LENGTH-P) for the global set of dumps.
 ;;OVERALL-START is the global time that the simulation began.  No dumps will be scheduled before then.
@@ -590,9 +602,7 @@
   (if *dump-diamonds*
       (format t "Dumping Diamonds~%")
     (format t "NOT Dumping Diamonds~%"))
-  (when overwrite									  ;Overwriting old files?
-    (delete-old-output (not reproduce)))						  ;Delete them.
-  ;;Write info file in a separate call under the manager or for infinite volume case
+  ;;Write-in profile in a separate call under the manager or for infinite volume case
   (when (or *simulate-just-write-info* (null size))
     ;;Use supplied end or last time covered by overall run.  This is before the actual ending time of the last layer.
     ;;We only come here in the manager, so this can be figured out.
@@ -640,6 +650,8 @@
 				   (if *total-size* (max *last-dump-time* (+ start *total-size*)) *last-dump-time*)
 				 job-end))) ;fall back on the guaranteed number if nothing's set
       (format t "Overall end time for minimum diamond width calculation is ~S~%" *overall-end-time*)
+      (when overwrite									  ;Overwriting old files?
+	(delete-old-output (not reproduce)))						  ;Delete them.
       (ensure-directories-exist (job-filename *output-directory* *job-number* "")) ;Make output directory if needed
       (cond (*random-seed*							   ;Do things differently under manager
 	     (setq *random-state* (make-random-state-from-32 *random-seed*)))

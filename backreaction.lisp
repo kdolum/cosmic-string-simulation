@@ -311,6 +311,216 @@
 	 (values (if (minusp d) :future :past) x))))))
 
 
+;;Here we define a variable *force-corrected-vectors-to-be-exactly-null*. If set, the u and v components of the corrected A' and B' are set to some value epsilon computed in such a way that these vectors are exactly null (up to numerical error): 
+(define-simulate-variable *force-corrected-vectors-to-be-exactly-null* t)
+
+;;Value of Gmu
+(defvar *Gmu* 0.0000002)	;0.0000002
+
+;; The following function changes the u and v components of the correction vector in order to make the corrected null vectors exactly null up to second order in the correction. The new u and v components are both given by the expression below.
+(declaim (inline modify-correction-null))
+
+(defun modify-correction-null (c-component d-component zeta)	; u <---> b , v <---> a
+  (1- (real-sqrt (- 1 (/ (+ (expt c-component 2) (expt d-component 2))  (* 2 zeta))))))
+
+
+;;The following function computes the components of the acceleration (what is usually integrated along the observer line to get \Delta A' or \Delta B').
+(mirror-images
+(defun b-crossing-acceleration (source-diamond)
+  (let* ((a-basis (diamond-a-wrap-normalized-half source-diamond)) ;e_(u), regardless of mirroring
+	 (b-basis (diamond-b-wrap-normalized-half source-diamond)) ;e_(v).
+	 (c-basis)
+	 (d-basis)
+	 (zeta (4dot-null-same-t a-basis b-basis)))
+    (multiple-value-setq (c-basis d-basis) (find-pseudo-basis (nomirror b-basis a-basis) *observer-vector*))
+    (let* (
+	   
+	   ;(P-b (* (- (/ zeta (4dot (observer-relative-to-source (diamond-end source-diamond) 0) a-basis)) 
+	   ;	      (/ zeta (4dot (observer-relative-to-source (diamond-start source-diamond) 0) a-basis)))))   
+	   
+	   (P-b (- (/ 1.0 (4vector-b (cartesian-to-pseudo (observer-relative-to-source (diamond-end source-diamond) 0) (nomirror b-basis a-basis) c-basis d-basis)))
+		   (/ 1.0 (4vector-b (cartesian-to-pseudo (observer-relative-to-source (diamond-start source-diamond) 0) (nomirror b-basis a-basis) c-basis d-basis))))) 
+	   (P-a 0)
+	   (P-c 0)
+	   (P-d 0)
+
+	   (observer-pseudo (null-cartesian-to-pseudo *observer-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   (other-pseudo (null-cartesian-to-pseudo *other-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   
+	   ;;GRAVITATIONAL BACKREACTION:
+	   (velocity-correction-b (* (/ *Gmu* (* 0.25 zeta)) 
+				     (* P-a (+ (* zeta (4vector-a observer-pseudo) (4vector-b other-pseudo)) 
+					       (* zeta (4vector-a other-pseudo) (4vector-b observer-pseudo))
+					       (- (4dot-pseudo observer-pseudo other-pseudo zeta))))))
+           
+	   (velocity-correction-a (* (/ *Gmu* (* 0.25 zeta)) 
+				     (* P-b (+ (* zeta (4vector-a observer-pseudo) (4vector-b other-pseudo)) 
+					       (* zeta (4vector-a other-pseudo) (4vector-b observer-pseudo))
+					       (- (4dot-pseudo observer-pseudo other-pseudo zeta))))))
+           
+           (velocity-correction-c (* (/ *Gmu* 0.25) 
+				     (+ (* 1 (4vector-c observer-pseudo) (+ (* P-b (4vector-b other-pseudo)) 
+									    (* P-a (4vector-a other-pseudo)) 
+									    (* P-c (4vector-c other-pseudo))
+									    (* P-d (4vector-d other-pseudo))))
+
+					(* 1 (4vector-c other-pseudo) (+ (* P-b (4vector-b observer-pseudo)) 
+									 (* P-a (4vector-a observer-pseudo)) 
+									 (* P-c (4vector-c observer-pseudo))
+									 (* P-d (4vector-d observer-pseudo))))
+
+					(* P-c (+ (* zeta (4vector-a observer-pseudo) (4vector-b other-pseudo))
+						  (* zeta (4vector-a other-pseudo) (4vector-b observer-pseudo))
+						  (- (4dot-pseudo observer-pseudo other-pseudo zeta)))))))
+
+           (velocity-correction-d (* (/ *Gmu* 0.25) 
+				     (+ (* 1 (4vector-d observer-pseudo) (+ (* P-b (4vector-b other-pseudo)) 
+									    (* P-a (4vector-a other-pseudo)) 
+									    (* P-c (4vector-c other-pseudo))
+									    (* P-d (4vector-d other-pseudo))))
+
+					(* 1 (4vector-d other-pseudo) (+ (* P-b (4vector-b observer-pseudo)) 
+									 (* P-a (4vector-a observer-pseudo)) 
+									 (* P-c (4vector-c observer-pseudo))
+									 (* P-d (4vector-d observer-pseudo))))
+
+					(* P-d (+ (* zeta (4vector-a observer-pseudo) (4vector-b other-pseudo))
+						  (* zeta (4vector-a other-pseudo) (4vector-b observer-pseudo))
+						  (- (4dot-pseudo observer-pseudo other-pseudo zeta)))))))
+
+
+	   )
+    (prog1 (4vector+ (4vector+ (4vector-scale a-basis velocity-correction-a) 
+		               (4vector-scale b-basis velocity-correction-b)) 
+		     (4vector-scale c-basis velocity-correction-c))
+	(deallocate 4vectors c-basis d-basis)
+	;;These are cached: a-basis b-basis v-basis u-basis
+	;velocity-correction)));)
+	)
+    )	;Closes second let*
+    
+  )	;Closes first let*
+)	;Closes defun
+)	;Closes mirror-images
+
+
+(defun past-future-crossing-acceleration (source-diamond future-sign)
+  (let* ((u-basis (diamond-b-wrap-normalized-half source-diamond))
+	 (v-basis (diamond-a-wrap-normalized-half source-diamond))
+	 (c-basis)
+	 (d-basis)
+	 (zeta (4dot-null-same-t u-basis v-basis))) ;The off-diagonal term in the metric
+    ;(print zeta)
+    (multiple-value-setq (c-basis d-basis) (find-pseudo-basis u-basis v-basis *observer-vector*))
+    (let* ((observer-pseudo (null-cartesian-to-pseudo *observer-vector* u-basis v-basis c-basis d-basis))
+	   (other-pseudo (null-cartesian-to-pseudo *other-vector* u-basis v-basis c-basis d-basis)))
+     
+	;(print "Check 2")
+ 
+      (let* (
+	     
+             (P-u (* (- future-sign)  
+		     (if (> future-sign 0) 
+		       (/ 1.0 (4vector-u (cartesian-to-pseudo (observer-relative-to-source (diamond-start source-diamond) 0) u-basis v-basis c-basis d-basis)))
+		       (/ 1.0 (4vector-u (cartesian-to-pseudo (observer-relative-to-source (diamond-end source-diamond) 0) u-basis v-basis c-basis d-basis))))))
+
+	     (P-v (* (- future-sign)  
+		     (if (> future-sign 0) 
+		       (/ 1.0 (4vector-v (cartesian-to-pseudo (observer-relative-to-source (diamond-start source-diamond) 0) u-basis v-basis c-basis d-basis)))
+		       (/ 1.0 (4vector-v (cartesian-to-pseudo (observer-relative-to-source (diamond-end source-diamond) 0) u-basis v-basis c-basis d-basis))))))
+
+	     (P-c (* (- future-sign) (- 2)  
+		     (/ (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 
+			(+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2)
+			   (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2))
+		     )
+		  )
+	     )
+
+	     (P-d (* (- future-sign) (- 2)  
+		     (/ (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 
+			(+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2)
+			   (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2))
+		     )
+		  )
+	     )
+
+	   ;;GRAVITATIONAL BACKREACTION:
+	   (velocity-correction-u (* (/ *Gmu* (* 0.25 zeta)) 
+				     (* P-v (+ (* zeta (4vector-v observer-pseudo) (4vector-u other-pseudo)) 
+					       (* zeta (4vector-v other-pseudo) (4vector-u observer-pseudo))
+					       (- (4dot-pseudo observer-pseudo other-pseudo zeta))))))
+           
+	   (velocity-correction-v (* (/ *Gmu* (* 0.25 zeta)) 
+				     (* P-u (+ (* zeta (4vector-v observer-pseudo) (4vector-u other-pseudo)) 
+					       (* zeta (4vector-v other-pseudo) (4vector-u observer-pseudo))
+					       (- (4dot-pseudo observer-pseudo other-pseudo zeta))))))
+           
+           (velocity-correction-c (* (/ *Gmu* 0.25) 
+				     (+ (* 1 (4vector-c observer-pseudo) (+ (* P-u (4vector-u other-pseudo)) 
+									    (* P-v (4vector-v other-pseudo)) 
+									    (* P-c (4vector-c other-pseudo))
+									    (* P-d (4vector-d other-pseudo))))
+
+					(* 1 (4vector-c other-pseudo) (+ (* P-u (4vector-v observer-pseudo)) 
+									 (* P-v (4vector-v observer-pseudo)) 
+									 (* P-c (4vector-c observer-pseudo))
+									 (* P-d (4vector-d observer-pseudo))))
+
+					(* P-c (+ (* zeta (4vector-v observer-pseudo) (4vector-u other-pseudo))
+						  (* zeta (4vector-v other-pseudo) (4vector-u observer-pseudo))
+						  (- (4dot-pseudo observer-pseudo other-pseudo zeta)))))))
+
+           (velocity-correction-d (* (/ *Gmu* 0.25) 
+				     (+ (* 1 (4vector-d observer-pseudo) (+ (* P-u (4vector-u other-pseudo)) 
+									    (* P-v (4vector-v other-pseudo)) 
+									    (* P-c (4vector-c other-pseudo))
+									    (* P-d (4vector-d other-pseudo))))
+
+					(* 1 (4vector-d other-pseudo) (+ (* P-u (4vector-u observer-pseudo)) 
+									 (* P-v (4vector-v observer-pseudo)) 
+									 (* P-c (4vector-c observer-pseudo))
+									 (* P-d (4vector-d observer-pseudo))))
+
+					(* P-d (+ (* zeta (4vector-v observer-pseudo) (4vector-u other-pseudo))
+						  (* zeta (4vector-v other-pseudo) (4vector-u observer-pseudo))
+						  (- (4dot-pseudo observer-pseudo other-pseudo zeta)))))))
+
+
+             (velocity-correction-pseudo (make-4vector velocity-correction-u velocity-correction-v
+						       velocity-correction-c velocity-correction-d))
+	     (velocity-correction (pseudo-to-cartesian velocity-correction-pseudo u-basis v-basis c-basis d-basis)))
+
+;(print "Check 3")
+
+;(format t "P-u = ~A~%" P-u)
+;(format t "P-v = ~A~%" P-v)
+;(format t "P-c = ~A~%" P-c)
+;(format t "P-d = ~A~%" P-d)
+
+	(deallocate 4vectors c-basis d-basis observer-pseudo other-pseudo velocity-correction-pseudo) ;these are cached: observer-center source-center u-basis v-basis
+	
+	velocity-correction
+
+	)	;Closes third let*
+      
+      )	;Closes second let*
+    )	;Closes first let*
+  )	;Closes defun
+
+
+(defun past-crossing-acceleration (source-diamond)
+  (past-future-crossing-acceleration source-diamond 1.0))
+(defun future-crossing-acceleration (source-diamond)
+  (past-future-crossing-acceleration source-diamond -1.0))
+
+
+(defun past-crossing-acc (source-diamond lo-x hi-x)
+  (past-future-crossing-acc source-diamond lo-x hi-x 1.0))
+(defun future-crossing-acc (source-diamond lo-x hi-x)
+  (past-future-crossing-acc source-diamond lo-x hi-x -1.0))
+
+
 ;; Computes the correction to the null vector due to a past- or future-type crossing of a source diamond
 ;;   *observer-diamond* and source-diamond are the diamond in which the observation and source points, respectively, lie
 ;;   lo- and hi-x are the range of the null parameter we are evolving along for which this crossing applies
@@ -354,6 +564,165 @@
 	   tip-to-reference)
       (declare (double-float dx-hi dx-lo))
       (if (and x0 (< (abs x0) (* 2 *observer-L*))) ;If x0 was returned and not too big
+          ;;Use x0 as reference point, allowing more accurate calculation.  Vector there is null.
+	  (setf dx-hi (/ (- hi-x x0) 2)
+		dx-lo (/ (- lo-x x0) 2)
+		tip-to-reference (null-cartesian-to-pseudo
+				  (4vector+ tip-to-center (4vector-scale *observer-vector* (/ x0 2)))
+				  u-basis v-basis c-basis d-basis))
+	;;Otherwise use center as reference point
+	(setf tip-to-reference (cartesian-to-pseudo tip-to-center u-basis v-basis c-basis d-basis)
+	      dx-hi (/ hi-x 2)
+	      dx-lo (/ lo-x 2)))
+      (let* ((tip-to-hi-c (+ (4vector-c tip-to-reference) (* dx-hi (4vector-c observer-pseudo))))
+	     (tip-to-lo-c (+ (4vector-c tip-to-reference) (* dx-lo (4vector-c observer-pseudo))))
+	     ;;OBSERVER-PSEUDO is zero in the d direction by definition, so for any point on the observer line:
+	     (tip-to-observer-d (4dot d-basis (4vector- (observer-diamond-center)
+							(diamond-center source-diamond))))
+	     ;; Construct the F and f coefficients for the integration of h_ab,g with respect to x,
+	     ;;where g is a pseudo direction.  Recall that F=f/V, where V is the relevant observer vector component
+	     ;; When the observer line segment begins and ends due to diamond tip crossings, rewrite F-u and F-v for
+	     ;;stability: the former when the crossing tips are separated by A, and the latter when by B.
+	     
+	     (F-u (if (or (and lo-x-not-L (= hi-x (diamond-left-x source-diamond t)))
+			  (and hi-x-not-L (= lo-x (diamond-right-x source-diamond t))))
+		      (* (/ -2 (4vector-u observer-pseudo))
+			 (real-log (1+ (/ (- (/ (* future-sign (4dot tip-to-center *observer-vector*))
+						(* 2 zeta (4vector-u observer-pseudo) (diamond-a-t source-diamond)))
+					     1)))))
+		    (* 2 (- future-sign)
+		       (log-small-ep (4vector-u tip-to-reference) dx-hi dx-lo (4vector-u observer-pseudo)))))
+	     
+	     ;;Alternative:
+	    ;(F-u (* (- future-sign) (* 2 *observer-L*) (if (> future-sign 0) (/ zeta (4dot (observer-relative-to-source (diamond-start source-diamond) 0) v-basis)) (/ zeta (4dot (observer-relative-to-source (diamond-end source-diamond) 0) v-basis)))))
+
+
+	    
+	    (F-v (if (or (and lo-x-not-L (= hi-x (diamond-right-x source-diamond t)))
+			  (and hi-x-not-L (= lo-x (diamond-left-x source-diamond t))))
+		      (* (/ -2 (4vector-v observer-pseudo)) 
+			 (real-log (1+ (/ (- (/ (* future-sign (4dot tip-to-center *observer-vector*))
+						(* 2 zeta (4vector-v observer-pseudo) (diamond-b-t source-diamond)))
+					     1)))))
+		    (* 2 (- future-sign)
+		       (log-small-ep (4vector-v tip-to-reference) dx-hi dx-lo (4vector-v observer-pseudo)))))
+	    
+ 	     ;;Alternative:
+	     ;(F-v (* (- future-sign) (* 2 *observer-L*) (if (> future-sign 0) (/ zeta (4dot (observer-relative-to-source (diamond-start source-diamond) 0) u-basis)) (/ zeta (4dot (observer-relative-to-source (diamond-end source-diamond) 0) u-basis)))))
+ 
+	    (f-d (* 4 future-sign
+		     (atan  (* (- tip-to-hi-c tip-to-lo-c) tip-to-observer-d)
+			    (+ (expt tip-to-observer-d 2)
+			       (* tip-to-hi-c tip-to-lo-c)))))
+	     
+	     ;;Alternative:
+	     ;(f-d (* 4 (- future-sign) (4vector-c observer-pseudo) zeta (* 2 *observer-L*) (/ (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) (+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2) (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2))))) 
+	
+
+	     ;(f-c (* 4 (- future-sign) (4vector-c observer-pseudo) zeta (* 2 *observer-L*) (/ (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) (+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2) (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2)))))
+										
+	     ;;FOR THE KALB-RAMOND BACKREACTION CASE, F-u AND F-v ARE NOT NEEDED. WE ONLY NEED F-c AND F-d:
+	     (f-c (* 2 future-sign
+	          (real-log  (/ (+ (expt tip-to-hi-c 2) (expt tip-to-observer-d 2)) (+ (expt tip-to-lo-c 2) (expt tip-to-observer-d 2))))))
+	
+             ;; Construct the velocity correction in each pseudo direction, then transform back to cartesian.
+
+             ;;GRAVITATIONAL BACKREACTION (c component):
+	     ;(velocity-correction-c (* *Gmu* (+ (* F-u (4vector-u other-pseudo) (4vector-c observer-pseudo))
+	     ;			       (* F-v (4vector-v other-pseudo) (4vector-c observer-pseudo))
+	     ;			       (* f-d (4vector-d other-pseudo)))))
+	    
+	     (velocity-correction-c (* *Gmu* (+ (* (4vector-c other-pseudo) (+ (* F-u (4vector-u observer-pseudo)) (* F-v (4vector-v observer-pseudo)) f-c)) 
+						(* F-u (4vector-u other-pseudo) (4vector-c observer-pseudo))
+	     			       (* F-v (4vector-v other-pseudo) (4vector-c observer-pseudo))
+	     			       (* f-d (4vector-d other-pseudo)))))
+ 
+	     ;;KALB-RAMOND BACKREACTION (c component):     
+	     ;(velocity-correction-c (* (* (/ f-c (4vector-c observer-pseudo)) zeta) (- (* (4vector-u other-pseudo) (4vector-v observer-pseudo)) (* (4vector-v other-pseudo) (4vector-u observer-pseudo)))))
+	     
+             ;;GRAVITATIONAL BACKREACTION (d component):
+	     ;(velocity-correction-d (* *Gmu* (- (* f-d (4vector-c other-pseudo)))))
+	     (velocity-correction-d (* *Gmu* (- (* (4vector-d other-pseudo) (+ (* F-u (4vector-u observer-pseudo)) (* F-v (4vector-v observer-pseudo)) f-c)) 
+						(* f-d (4vector-c other-pseudo)))))	    
+ 
+	     ;;KALB-RAMOND BACKREACTION (d component):
+             ;(velocity-correction-d (* (* (/ f-d (4vector-c observer-pseudo)) zeta) (- (* (4vector-u other-pseudo) (4vector-v observer-pseudo)) (* (4vector-v other-pseudo) (4vector-u observer-pseudo)))))
+
+             ;;GRAVITATIONAL BACKREACTION (u component):
+	     (velocity-correction-u (- (* (/ F-v zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	     ;(velocity-correction-u (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) (- (* *Gmu* (/ F-v zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))))
+
+	     ;;KALB-RAMOND BACKREACTION (u component):
+	     ;(velocity-correction-u (- (* (4vector-u observer-pseudo) (+ (* (/ f-c (4vector-c observer-pseudo)) (4vector-c other-pseudo)) (* (/ f-d (4vector-c observer-pseudo)) (4vector-d other-pseudo)))) (* f-c (4vector-u other-pseudo))))
+
+             ;;GRAVITATIONAL BACKREACTION (v component):
+	     (velocity-correction-v (- (* (/ F-u zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	     ;(velocity-correction-v (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) (- (* *Gmu* (/ F-u zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))))
+
+	     ;;KALB-RAMOND BACKREACTION (v component):
+	     ;(velocity-correction-v (- (* f-c (4vector-v other-pseudo)) (* (4vector-v observer-pseudo) (+ (* (/ f-c (4vector-c observer-pseudo)) (4vector-c other-pseudo)) (* (/ f-d (4vector-c observer-pseudo)) (4vector-d other-pseudo))))))
+
+
+
+	     ;(when *force-corrected-vectors-to-be-exactly-null* (and (setf velocity-correction-u (modify-correction-null velocity-correction-c velocity-correction-d zeta)) (setf velocity-correction-v (modify-correction-null velocity-correction-c velocity-correction-d zeta)))) ;So that the corrected vector is null	
+
+	     ;(modified-velocity-correction-v (modify-correction-null velocity-correction-c velocity-correction-d zeta)) ;So that the corrected vector is null	
+
+	     (velocity-correction-pseudo (make-4vector velocity-correction-u velocity-correction-v
+						       velocity-correction-c velocity-correction-d))
+	     (velocity-correction (pseudo-to-cartesian velocity-correction-pseudo u-basis v-basis c-basis d-basis)))
+	;(when (> (current-time) 4.4) (print (4vector-squared-length-spacelike velocity-correction-pseudo)))
+;(format t "F-u = ~A~%" F-u)
+;(format t "F-v = ~A~%" F-v)
+;(format t "f-c = ~A~%" f-c)
+;(format t "f-d = ~A~%" f-d)
+;(format t "velocity-correction-a = ~A~%" velocity-correction-v)
+;(format t "velocity-correction-b = ~A~%" velocity-correction-u)
+;(format t "velocity-correction-c = ~A~%" velocity-correction-c)
+;(format t "velocity-correction-d = ~A~%" velocity-correction-d)
+
+	(deallocate 4vectors c-basis d-basis observer-pseudo other-pseudo tip-to-center tip-to-reference
+		    velocity-correction-pseudo) ;these are cached: observer-center source-center u-basis v-basis
+	velocity-correction))))
+
+
+
+(defun past-future-crossing-new (source-diamond lo-x hi-x future-sign)
+  (declare (optimize speed)
+	   (double-float lo-x hi-x future-sign))
+  (when
+      (or (fudge= hi-x lo-x fudge-coordinates)
+	  ;;Return zero now if source and observer diamonds are parallel
+	  (and (< (abs (4dot-null-same-t (diamond-a-wrap-normalized *observer-diamond*)
+					 (diamond-a-wrap-normalized source-diamond)))
+		  fudge-coordinates)
+	       (< (abs (4dot-null-same-t (diamond-b-wrap-normalized *observer-diamond*)
+					 (diamond-b-wrap-normalized source-diamond)))
+		  fudge-coordinates)))
+    (return-from past-future-crossing-new zero-4vector))
+  (let* ((u-basis (diamond-b-wrap-normalized-half source-diamond))
+	 (v-basis (diamond-a-wrap-normalized-half source-diamond))
+	 (c-basis)
+	 (d-basis)
+	 (zeta (4dot-null-same-t u-basis v-basis))) ;The off-diagonal term in the metric
+    (multiple-value-setq (c-basis d-basis) (find-pseudo-basis u-basis v-basis *observer-vector*))
+    (let* ((observer-pseudo (null-cartesian-to-pseudo *observer-vector* u-basis v-basis c-basis d-basis))
+	   (other-pseudo (null-cartesian-to-pseudo *other-vector* u-basis v-basis c-basis d-basis))
+	   ;; Which source diamond tip we use depends on if this is a past- or future-type crossing
+	   (source-tip (if (plusp future-sign) (diamond-start source-diamond) (diamond-end source-diamond)))
+	   (tip-to-center (4vector- (observer-diamond-center) source-tip))
+	   ;; The reference point on the (extended) observer line is where the source diamond tip's
+	   ;; f.l.c. intersects that line.  In good conditions we will calculate from this reference point.
+	   (x0 (if (plusp future-sign) (diamond-start-x source-diamond t) (diamond-end-x source-diamond t)))
+	   (dx-hi 0.0) ;Half distances from x0 or center to hi-x and lo-x.  Set below depending on choosen strategy
+	   (dx-lo 0.0) ;Must set this to some float, and we don't know yet which to use.
+	   (neighbor (or (eq source-diamond (diamond-e *observer-diamond*))
+			 (eq source-diamond (diamond-w *observer-diamond*))))
+	   (hi-x-not-L (and (= hi-x (diamond-end-x source-diamond t)) (not neighbor)))
+	   (lo-x-not-L (and (= lo-x (diamond-start-x source-diamond t)) (not neighbor)))
+	   tip-to-reference)
+      (declare (double-float dx-hi dx-lo))
+      (if (and x0 (< (abs x0) (* 2 *observer-L*))) ;If x0 was returned and not too big
 	  ;;Use x0 as reference point, allowing more accurate calculation.  Vector there is null.
 	  (setf dx-hi (/ (- hi-x x0) 2)
 		dx-lo (/ (- lo-x x0) 2)
@@ -373,6 +742,8 @@
 	     ;;where g is a pseudo direction.  Recall that F=f/V, where V is the relevant observer vector component
 	     ;; When the observer line segment begins and ends due to diamond tip crossings, rewrite F-u and F-v for
 	     ;;stability: the former when the crossing tips are separated by A, and the latter when by B.
+	     
+	     ;;If we are considering observation points along the midline:
 	     (F-u (if (or (and lo-x-not-L (= hi-x (diamond-left-x source-diamond t)))
 			  (and hi-x-not-L (= lo-x (diamond-right-x source-diamond t))))
 		      (* (/ -2 (4vector-u observer-pseudo))
@@ -381,7 +752,21 @@
 					     1)))))
 		    (* 2 (- future-sign)
 		       (log-small-ep (4vector-u tip-to-reference) dx-hi dx-lo (4vector-u observer-pseudo)))))
-	     (F-v (if (or (and lo-x-not-L (= hi-x (diamond-right-x source-diamond t)))
+	     
+	     ;;If the observation point is simply the start of the observer diamond:
+	;     (F-u (* (- future-sign)  
+	;	     (if (> future-sign 0) 
+	;	       (/ 1.0 (4vector-u (cartesian-to-pseudo (observer-relative-to-source (diamond-start source-diamond) 0) u-basis v-basis c-basis d-basis)))
+	;	       (/ 1.0 (4vector-u (cartesian-to-pseudo (observer-relative-to-source (diamond-end source-diamond) 0) u-basis v-basis c-basis d-basis))
+	;		  )
+	;	       )
+	;	     )
+	;	  )
+
+	     ;(format t "F-u = ~A~%" F-u)
+
+	     ;;If we are considering observation points along the midline:
+	    (F-v (if (or (and lo-x-not-L (= hi-x (diamond-right-x source-diamond t)))
 			  (and hi-x-not-L (= lo-x (diamond-left-x source-diamond t))))
 		      (* (/ -2 (4vector-v observer-pseudo)) 
 			 (real-log (1+ (/ (- (/ (* future-sign (4dot tip-to-center *observer-vector*))
@@ -389,17 +774,214 @@
 					     1)))))
 		    (* 2 (- future-sign)
 		       (log-small-ep (4vector-v tip-to-reference) dx-hi dx-lo (4vector-v observer-pseudo)))))
-	     (f-d (* 4 future-sign
+	    
+ 	     ;;If the observation point is simply the start of the observer diamond:
+	;     (F-v (* (- future-sign)  
+	;	     (if (> future-sign 0) 
+	;	       (/ 1.0 (4vector-v (cartesian-to-pseudo (observer-relative-to-source (diamond-start source-diamond) 0) u-basis v-basis c-basis d-basis))) 
+	;	       (/ 1.0 (4vector-v (cartesian-to-pseudo (observer-relative-to-source (diamond-end source-diamond) 0) u-basis v-basis c-basis d-basis)))
+	;	       )
+	;	     )
+	;	  )
+
+	     ;;If we are considering observation points along the midline:
+	    (f-d (* 4 future-sign
 		     (atan  (* (- tip-to-hi-c tip-to-lo-c) tip-to-observer-d)
 			    (+ (expt tip-to-observer-d 2)
 			       (* tip-to-hi-c tip-to-lo-c)))))
-	     ;; Construct the velocity correction in each pseudo direction, then transform back to cartesian.
-	     (velocity-correction-u (- (* (/ F-v zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
-	     (velocity-correction-v (- (* (/ F-u zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
-	     (velocity-correction-c (+ (* F-u (4vector-u other-pseudo) (4vector-c observer-pseudo))
-				       (* F-v (4vector-v other-pseudo) (4vector-c observer-pseudo))
-				       (* f-d (4vector-d other-pseudo))))
-	     (velocity-correction-d (- (* f-d (4vector-c other-pseudo))))
+	     
+	     ;;If the observation point is simply the start of the observer diamond:
+	;     (f-d (* (- future-sign) (4vector-c observer-pseudo) (- 2)  
+	;	     (/ (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 
+	;		(+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2) (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2))
+	;		)
+	;	     )
+	;	  ) 
+	
+
+;	     (f-c (* (- future-sign) (4vector-c observer-pseudo) (- 2)  
+;		     (/ (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 
+;			(+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2) (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)) 2))
+;			)
+;		     )
+;		  )
+										
+	     ;;FOR THE KALB-RAMOND BACKREACTION CASE, F-u AND F-v ARE NOT NEEDED. WE ONLY NEED F-c AND F-d:
+	     ;(f-c (* 2 future-sign
+		     ;(real-log  (/ (+ (expt tip-to-hi-c 2) (expt tip-to-observer-d 2)) (+ (expt tip-to-lo-c 2) (expt tip-to-observer-d 2))))))
+	
+             ;; Construct the velocity correction in each pseudo direction, then transform back to cartesian.
+
+             ;;GRAVITATIONAL BACKREACTION (c component):
+	     (velocity-correction-c (* *Gmu* (+ (* F-u (4vector-u other-pseudo) (4vector-c observer-pseudo))
+	     			       (* F-v (4vector-v other-pseudo) (4vector-c observer-pseudo))
+	     			       (* f-d (4vector-d other-pseudo)))))
+	    
+;	     (velocity-correction-c (* *Gmu* (+ (* (4vector-c other-pseudo) (+ (* F-u (4vector-u observer-pseudo)) (* F-v (4vector-v observer-pseudo)) f-c)) (* F-u (4vector-u other-pseudo) (4vector-c observer-pseudo))
+;	     			       (* F-v (4vector-v other-pseudo) (4vector-c observer-pseudo))
+;	     			       (* f-d (4vector-d other-pseudo)))))
+ 
+	     ;;KALB-RAMOND BACKREACTION (c component):     
+	     ;(velocity-correction-c (* (* (/ f-c (4vector-c observer-pseudo)) zeta) (- (* (4vector-u other-pseudo) (4vector-v observer-pseudo)) (* (4vector-v other-pseudo) (4vector-u observer-pseudo)))))
+	     
+             ;;GRAVITATIONAL BACKREACTION (d component):
+	     (velocity-correction-d (* *Gmu* (- (* f-d (4vector-c other-pseudo)))))
+	     ;(velocity-correction-d (* *Gmu* (- (* (4vector-d other-pseudo) (+ (* F-u (4vector-u observer-pseudo)) (* F-v (4vector-v observer-pseudo)) f-c)) (* f-d (4vector-c other-pseudo)))))	    
+ 
+	     ;;KALB-RAMOND BACKREACTION (d component):
+             ;(velocity-correction-d (* (* (/ f-d (4vector-c observer-pseudo)) zeta) (- (* (4vector-u other-pseudo) (4vector-v observer-pseudo)) (* (4vector-v other-pseudo) (4vector-u observer-pseudo)))))
+
+             ;;GRAVITATIONAL BACKREACTION (u component):
+	     ;(velocity-correction-u (- (* *Gmu* (/ F-v zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	     (velocity-correction-u (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) (- (* *Gmu* (/ F-v zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))))
+
+	     ;;KALB-RAMOND BACKREACTION (u component):
+	     ;(velocity-correction-u (- (* (4vector-u observer-pseudo) (+ (* (/ f-c (4vector-c observer-pseudo)) (4vector-c other-pseudo)) (* (/ f-d (4vector-c observer-pseudo)) (4vector-d other-pseudo)))) (* f-c (4vector-u other-pseudo))))
+
+             ;;GRAVITATIONAL BACKREACTION (v component):
+	     ;(velocity-correction-v (- (* (/ F-u zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	     (velocity-correction-v (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) (- (* *Gmu* (/ F-u zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))))
+	     
+	     ;;KALB-RAMOND BACKREACTION (v component):
+	     ;(velocity-correction-v (- (* f-c (4vector-v other-pseudo)) (* (4vector-v observer-pseudo) (+ (* (/ f-c (4vector-c observer-pseudo)) (4vector-c other-pseudo)) (* (/ f-d (4vector-c observer-pseudo)) (4vector-d other-pseudo))))))
+
+	     (velocity-correction-pseudo (make-4vector velocity-correction-u velocity-correction-v
+						       velocity-correction-c velocity-correction-d))
+	     (velocity-correction (pseudo-to-cartesian velocity-correction-pseudo u-basis v-basis c-basis d-basis)))
+	;(when (> (current-time) 4.4) (print (4vector-squared-length-spacelike velocity-correction-pseudo)))
+
+;For debugging purposes:
+;(when (eq *AuxForDebugging* 5)
+;(format t "piece-1 = ~A~%" (4vector-c observer-pseudo))
+;;(format t "piece-2 = ~A~%" (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)))
+;;(format t "piece-3 = ~A~%" (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) 0) u-basis v-basis c-basis d-basis)))
+;(format t "observer-vector = ~A~%" *observer-vector*)
+;(format t "u-basis = ~A~%" u-basis)
+;(format t "v-basis = ~A~%" v-basis)
+;(format t "c-basis = ~A~%" c-basis)
+;(format t "d-basis = ~A~%" d-basis)
+;(format t "F-u = ~A~%" F-u)
+;(format t "F-v = ~A~%" F-v)
+;(format t "f-c = ~A~%" f-c)
+;(format t "f-d = ~A~%" f-d)
+;(format t "velocity-correction-a = ~A~%" velocity-correction-v)
+;(format t "velocity-correction-b = ~A~%" velocity-correction-u)
+;(format t "velocity-correction-c = ~A~%" velocity-correction-c)
+;(format t "velocity-correction-d = ~A~%" velocity-correction-d)
+;)
+
+	(deallocate 4vectors c-basis d-basis observer-pseudo other-pseudo tip-to-center tip-to-reference
+		    velocity-correction-pseudo) ;these are cached: observer-center source-center u-basis v-basis
+	velocity-correction))))
+
+
+
+;;November 2025: same as past-future-crossing, but computes acceleration at the observer diamond's start
+(defun past-future-crossing-acc (source-diamond lo-x hi-x future-sign)
+  (declare (optimize speed)
+	   (double-float lo-x hi-x future-sign))
+  (when
+      (or (fudge= hi-x lo-x fudge-coordinates)
+	  ;;Return zero now if source and observer diamonds are parallel
+	  (and (< (abs (4dot-null-same-t (diamond-a-wrap-normalized *observer-diamond*)
+					 (diamond-a-wrap-normalized source-diamond)))
+		  fudge-coordinates)
+	       (< (abs (4dot-null-same-t (diamond-b-wrap-normalized *observer-diamond*)
+					 (diamond-b-wrap-normalized source-diamond)))
+		  fudge-coordinates)))
+    (return-from past-future-crossing-acc zero-4vector))
+  (let* ((u-basis (diamond-b-wrap-normalized-half source-diamond))
+	 (v-basis (diamond-a-wrap-normalized-half source-diamond))
+	 (c-basis)
+	 (d-basis)
+	 (zeta (4dot-null-same-t u-basis v-basis))) ;The off-diagonal term in the metric
+    (multiple-value-setq (c-basis d-basis) (find-pseudo-basis u-basis v-basis *observer-vector*))
+    (let* ((observer-pseudo (null-cartesian-to-pseudo *observer-vector* u-basis v-basis c-basis d-basis))
+	   (other-pseudo (null-cartesian-to-pseudo *other-vector* u-basis v-basis c-basis d-basis))
+	   ;; Which source diamond tip we use depends on if this is a past- or future-type crossing
+	   (source-tip (if (plusp future-sign) (diamond-start source-diamond) (diamond-end source-diamond)))
+	   (tip-to-center (4vector- (observer-diamond-center) source-tip))
+	   ;; The reference point on the (extended) observer line is where the source diamond tip's
+	   ;; f.l.c. intersects that line.  In good conditions we will calculate from this reference point.
+	   (x0 (if (plusp future-sign) (diamond-start-x source-diamond t) (diamond-end-x source-diamond t)))
+	   (dx-hi 0.0) ;Half distances from x0 or center to hi-x and lo-x.  Set below depending on choosen strategy
+	   (dx-lo 0.0) ;Must set this to some float, and we don't know yet which to use.
+	   (neighbor (or (eq source-diamond (diamond-e *observer-diamond*))
+			 (eq source-diamond (diamond-w *observer-diamond*))))
+	   (hi-x-not-L (and (= hi-x (diamond-end-x source-diamond t)) (not neighbor)))
+	   (lo-x-not-L (and (= lo-x (diamond-start-x source-diamond t)) (not neighbor)))
+	   tip-to-reference)
+      (declare (double-float dx-hi dx-lo))
+      (if (and x0 (< (abs x0) (* 2 *observer-L*))) ;If x0 was returned and not too big
+	  ;;Use x0 as reference point, allowing more accurate calculation.  Vector there is null.
+	  (setf dx-hi (/ (- hi-x x0) 2)
+		dx-lo (/ (- lo-x x0) 2)
+		tip-to-reference (null-cartesian-to-pseudo
+				  (4vector+ tip-to-center (4vector-scale *observer-vector* (/ x0 2)))
+				  u-basis v-basis c-basis d-basis))
+	;;Otherwise use center as reference point
+	(setf tip-to-reference (cartesian-to-pseudo tip-to-center u-basis v-basis c-basis d-basis)
+	      dx-hi (/ hi-x 2)
+	      dx-lo (/ lo-x 2)))
+      (let* ((tip-to-hi-c (+ (4vector-c tip-to-reference) (* dx-hi (4vector-c observer-pseudo))))
+	     (tip-to-lo-c (+ (4vector-c tip-to-reference) (* dx-lo (4vector-c observer-pseudo))))
+	     ;;OBSERVER-PSEUDO is zero in the d direction by definition, so for any point on the observer line:
+	     (tip-to-observer-d (4dot d-basis (4vector- (observer-diamond-center)
+							(diamond-center source-diamond))))
+	     ;; Construct the F and f coefficients for the integration of h_ab,g with respect to x,
+	     ;;where g is a pseudo direction.  Recall that F=f/V, where V is the relevant observer vector component
+	     ;; When the observer line segment begins and ends due to diamond tip crossings, rewrite F-u and F-v for
+	     ;;stability: the former when the crossing tips are separated by A, and the latter when by B.
+	     (F-u (* (- future-sign)  
+		     (if (> future-sign 0) 
+		       (/ 1.0 (4vector-u (cartesian-to-pseudo (observer-relative-to-source (diamond-start source-diamond) lo-x) u-basis v-basis c-basis d-basis)))
+		       (/ 1.0 (4vector-u (cartesian-to-pseudo (observer-relative-to-source (diamond-end source-diamond) lo-x) u-basis v-basis c-basis d-basis)))
+		     )
+		  )
+	     )
+
+	     (F-v (* (- future-sign)  
+		     (if (> future-sign 0) 
+		       (/ 1.0 (4vector-v (cartesian-to-pseudo (observer-relative-to-source (diamond-start source-diamond) lo-x) u-basis v-basis c-basis d-basis))) 
+		       (/ 1.0 (4vector-v (cartesian-to-pseudo (observer-relative-to-source (diamond-end source-diamond) lo-x) u-basis v-basis c-basis d-basis)))
+		     )
+		  )
+             )
+
+	    (f-d (* (- future-sign) (4vector-c observer-pseudo) (- 2)  
+		     (/ (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) lo-x) u-basis v-basis c-basis d-basis)) 
+			(+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) lo-x) u-basis v-basis c-basis d-basis)) 2) (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) lo-x) u-basis v-basis c-basis d-basis)) 2))
+		     )
+		 )
+	     ) 
+	
+
+	     (f-c (* (- future-sign) (4vector-c observer-pseudo) (- 2)  
+		     (/ (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) lo-x) u-basis v-basis c-basis d-basis)) 
+			(+ (expt (4vector-c (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) lo-x) u-basis v-basis c-basis d-basis)) 2) (expt (4vector-d (cartesian-to-pseudo (observer-relative-to-source (diamond-center source-diamond) lo-x) u-basis v-basis c-basis d-basis)) 2))
+	             )
+		  )
+	     )
+
+	;; Construct the velocity correction in each pseudo direction, then transform back to cartesian.
+	     (velocity-correction-u (- (* *Gmu* (/ F-v zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	     (velocity-correction-v (- (* *Gmu* (/ F-u zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+
+	     
+	     ;(velocity-correction-u (- (* (/ F-v zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	     ;(velocity-correction-v (- (* (/ F-u zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	     ;(velocity-correction-c (+ (* F-u (4vector-u other-pseudo) (4vector-c observer-pseudo))
+	;			       (* F-v (4vector-v other-pseudo) (4vector-c observer-pseudo))
+	;			       (* f-d (4vector-d other-pseudo))))
+	;     (velocity-correction-d (- (* f-d (4vector-c other-pseudo))))
+	     
+	     (velocity-correction-c (* *Gmu* (+ (* (4vector-c other-pseudo) (+ (* F-u (4vector-u observer-pseudo)) (* F-v (4vector-v observer-pseudo)) f-c)) (* F-u (4vector-u other-pseudo) (4vector-c observer-pseudo))
+	     			       (* F-v (4vector-v other-pseudo) (4vector-c observer-pseudo))
+	     			       (* f-d (4vector-d other-pseudo)))))
+
+	     (velocity-correction-d (* *Gmu* (- (* (4vector-d other-pseudo) (+ (* F-u (4vector-u observer-pseudo)) (* F-v (4vector-v observer-pseudo)) f-c)) (* f-d (4vector-c other-pseudo)))))	    
+ 
+	     
 	     (velocity-correction-pseudo (make-4vector velocity-correction-u velocity-correction-v
 						       velocity-correction-c velocity-correction-d))
 	     (velocity-correction (pseudo-to-cartesian velocity-correction-pseudo u-basis v-basis c-basis d-basis)))
@@ -407,10 +989,19 @@
 		    velocity-correction-pseudo) ;these are cached: observer-center source-center u-basis v-basis
 	velocity-correction))))
 
+
 (defun past-crossing (source-diamond lo-x hi-x)
   (past-future-crossing source-diamond lo-x hi-x 1.0))
 (defun future-crossing (source-diamond lo-x hi-x)
   (past-future-crossing source-diamond lo-x hi-x -1.0))
+
+;In the original expressions for the corrections, replace the Fs by their integrand evaluated at the south tip.
+(defun past-crossing-new (source-diamond lo-x hi-x)
+  (past-future-crossing-new source-diamond lo-x hi-x 1.0))
+(defun future-crossing-new (source-diamond lo-x hi-x)
+  (past-future-crossing-new source-diamond lo-x hi-x -1.0))
+
+
 
 ;; Computes the correction to the null vector due to a b-type crossing of a source diamond (that is, a crossing which
 ;; connects edges of constant b). Mirror-image produces a function which computes the correction to the null vector due
@@ -434,13 +1025,152 @@
 			     zeta))
 	   (end-to-center-b (- center-link-b L-b))
 	   (start-to-center-b (+ center-link-b L-b))
+	   
+	   ;;If we are considering observation points along the midline:
 	   (F-b (* 2 (+ (log-small-ep end-to-center-b (/ hi-x 2) (/ lo-x 2) observer-part-b)
-				  (log-small-ep start-to-center-b (/ lo-x 2) (/ hi-x 2) observer-part-b))))
+	   			  (log-small-ep start-to-center-b (/ lo-x 2) (/ hi-x 2) observer-part-b))))
+	   
+	   ;;If the observation point is simply the start of the observer diamond:
+	   ;(F-b (* (- (/ zeta (4dot (observer-relative-to-source (diamond-end source-diamond) 0) a-basis)) (/ zeta (4dot (observer-relative-to-source (diamond-start source-diamond) 0) a-basis))) (* 2 *observer-L*)))   
+
+	   (observer-pseudo (null-cartesian-to-pseudo *observer-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   (other-pseudo (null-cartesian-to-pseudo *other-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   
+	   ;;GRAVITATIONAL BACKREACTION:
+	   ;(velocity-correction-c (* *Gmu* (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))
+           (velocity-correction-c (* *Gmu* (+ (* (4vector-c other-pseudo) (* F-b (4vector-b observer-pseudo))) (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))) 
+
+	   ;(velocity-correction-d (* *Gmu* (4vector-d other-pseudo) (* F-b (4vector-b observer-pseudo))))
+
+	   ;;KALB-RAMOND BACKREACTION:
+	   ;(velocity-correction-c 0))
+	   
+	   (velocity-correction-b 0)
+           ;(velocity-correction-b (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) 0)))
+
+	   ;;GRAVITATIONAL BACKREACTION:
+	   (velocity-correction-a (* *Gmu* (- (* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo)))))
+	   ;(velocity-correction-a (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) (- (* *Gmu* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))))
+	   
+	   ;;KALB-RAMOND BACKREACTION:
+	   ;(velocity-correction-a 0)
+ 
+	   )
+	  
+;(format t "F-b = ~A~%" F-b)
+;(format t "velocity-correction-a = ~A~%" velocity-correction-a)
+;(format t "velocity-correction-b = ~A~%" velocity-correction-b)
+;(format t "velocity-correction-c = ~A~%" velocity-correction-c)
+;(format t "velocity-correction-d = ~A~%" velocity-correction-d)
+
+ 
+      ;(when *force-corrected-vectors-to-be-exactly-null* (and (setf velocity-correction-a (modify-correction-null velocity-correction-c 0.0 zeta)) (setf velocity-correction-b (modify-correction-null velocity-correction-c 0.0 zeta)))) ;So that the corrected vector is null	
+
+
+	   ;(modified-velocity-correction-a (modify-correction-null velocity-correction-c 0.0 zeta)))
+
+           ;(modified-velocity-correction-b (modify-correction-null velocity-correction-c 0 zeta)))
+
+	   ;(velocity-correction-pseudo (make-4vector modified-velocity-correction-a modified-velocity-correction-a velocity-correction-c 0))
+	     ;(velocity-correction (pseudo-to-cartesian velocity-correction-pseudo b-basis a-basis c-basis d-basis)))
+
+;(when (> (current-time) 4.4) (print (4vector-squared-length-spacelike (4vector+ (4vector+ (4vector-scale a-basis modified-velocity-correction-a) (4vector-scale b-basis modified-velocity-correction-a)) (4vector-scale c-basis velocity-correction-c)))))
+
+      (prog1 (4vector+ (4vector+ (4vector-scale a-basis velocity-correction-a) (4vector-scale b-basis velocity-correction-b)) ;(4vector-scale b-basis velocity-correction-b)
+		       (4vector-scale c-basis velocity-correction-c))
+	(deallocate 4vectors c-basis d-basis)
+	;;These are cached: a-basis b-basis v-basis u-basis
+	;velocity-correction)));)
+	))))
+
+
+(defun b-crossing-general-new (source-diamond lo-x hi-x)
+  (declare (optimize speed)
+	   (double-float lo-x hi-x))
+  (let* ((L-b (diamond-b-t source-diamond))
+	 (a-basis (diamond-a-wrap-normalized-half source-diamond)) ;e_(u), regardless of mirroring
+	 (b-basis (diamond-b-wrap-normalized-half source-diamond)) ;e_(v).
+	 (c-basis)
+	 (d-basis)
+	 (zeta (4dot-null-same-t a-basis b-basis)))
+    (multiple-value-setq (c-basis d-basis) (find-pseudo-basis (nomirror b-basis a-basis) *observer-vector*))
+    (let* ((observer-part-b (/ (4dot-null *observer-vector* a-basis) zeta))
+	   (center-link-b (/ (4dot (4vector- (observer-diamond-center) (diamond-center source-diamond)) a-basis)
+			     zeta))
+	   (end-to-center-b (- center-link-b L-b))
+	   (start-to-center-b (+ center-link-b L-b))
+	   
+	   ;;If we are considering observation points along the midline:
+	   (F-b (* 2 (+ (log-small-ep end-to-center-b (/ hi-x 2) (/ lo-x 2) observer-part-b)
+	   			  (log-small-ep start-to-center-b (/ lo-x 2) (/ hi-x 2) observer-part-b))))
+	   
+	   ;;If the observation point is simply the start of the observer diamond:
+	   ;(F-b (* (- (/ zeta (4dot (observer-relative-to-source (diamond-end source-diamond) 0) a-basis)) (/ zeta (4dot (observer-relative-to-source (diamond-start source-diamond) 0) a-basis)))))   
+
+	   (observer-pseudo (null-cartesian-to-pseudo *observer-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   (other-pseudo (null-cartesian-to-pseudo *other-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   
+	   ;;GRAVITATIONAL BACKREACTION:
+	   (velocity-correction-c (* *Gmu* (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))
+           ;(velocity-correction-c (* *Gmu* (+ (* (4vector-c other-pseudo) (* F-b (4vector-b observer-pseudo))) (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))) 
+
+	   (velocity-correction-d 0.0)
+	   ;(velocity-correction-d (* *Gmu* (4vector-d other-pseudo) (* F-b (4vector-b observer-pseudo))))
+
+	   ;;KALB-RAMOND BACKREACTION:
+	   ;(velocity-correction-c 0))
+	   
+	   ;(velocity-correction-b 0)
+           (velocity-correction-b (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) 0)))
+
+	   ;;GRAVITATIONAL BACKREACTION:
+	   ;(velocity-correction-a (* *Gmu* (- (* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo)))))
+	   (velocity-correction-a (* 1 (if *force-corrected-vectors-to-be-exactly-null* (modify-correction-null velocity-correction-c velocity-correction-d zeta) (- (* *Gmu* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))))
+	   
+	   ;;KALB-RAMOND BACKREACTION:
+	   ;(velocity-correction-a 0)
+	   )
+
+      (prog1 (4vector+ (4vector+ (4vector-scale a-basis velocity-correction-a) (4vector-scale b-basis velocity-correction-b)) ;(4vector-scale b-basis velocity-correction-b)
+		       (4vector-scale c-basis velocity-correction-c))
+	(deallocate 4vectors c-basis d-basis)
+	;;These are cached: a-basis b-basis v-basis u-basis
+	;velocity-correction)));)
+	))))
+
+
+(defun b-crossing-general-acc (source-diamond lo-x hi-x)
+  (declare (optimize speed)
+	   (double-float lo-x hi-x))
+  (let* ((L-b (diamond-b-t source-diamond))
+	 (a-basis (diamond-a-wrap-normalized-half source-diamond)) ;e_(u), regardless of mirroring
+	 (b-basis (diamond-b-wrap-normalized-half source-diamond)) ;e_(v).
+	 (c-basis)
+	 (d-basis)
+	 (zeta (4dot-null-same-t a-basis b-basis)))
+    (multiple-value-setq (c-basis d-basis) (find-pseudo-basis (nomirror b-basis a-basis) *observer-vector*))
+    (let* ((observer-part-b (/ (4dot-null *observer-vector* a-basis) zeta))
+	   (center-link-b (/ (4dot (4vector- (observer-diamond-center) (diamond-center source-diamond)) a-basis)
+			     zeta))
+	   (end-to-center-b (- center-link-b L-b))
+	   (start-to-center-b (+ center-link-b L-b))
+	   
+	   ;(F-b (* 2 (+ (log-small-ep end-to-center-b (/ hi-x 2) (/ lo-x 2) observer-part-b)
+	   ;			  (log-small-ep start-to-center-b (/ lo-x 2) (/ hi-x 2) observer-part-b))))
+	   
+	   (F-b (* (- (/ zeta (4dot (observer-relative-to-source (diamond-end source-diamond) lo-x) a-basis)) (/ zeta (4dot (observer-relative-to-source (diamond-start source-diamond) lo-x) a-basis)))))   
+
+   
 	   (observer-pseudo (null-cartesian-to-pseudo *observer-vector* (nomirror b-basis a-basis) c-basis d-basis))
 	   (other-pseudo (null-cartesian-to-pseudo *other-vector* (nomirror b-basis a-basis) c-basis d-basis))
 	   ;(velocity-correction-b 0)
-	   (velocity-correction-a (- (* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
-	   (velocity-correction-c (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))
+	   ;(velocity-correction-a (- (* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	   (velocity-correction-a (- (* *Gmu* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	   
+	   ;(velocity-correction-c (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo)))
+	   (velocity-correction-c (* *Gmu* (+ (* (4vector-c other-pseudo) (* F-b (4vector-b observer-pseudo))) (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))) 
+
+	   )
       (prog1 (4vector+ (4vector-scale a-basis velocity-correction-a) ;(4vector-scale b-basis velocity-correction-b)
 		       (4vector-scale c-basis velocity-correction-c))
 	(deallocate 4vectors c-basis d-basis)
@@ -476,8 +1206,64 @@
 	   (observer-pseudo (null-cartesian-to-pseudo *observer-vector* (nomirror b-basis a-basis) c-basis d-basis))
 	   (other-pseudo (null-cartesian-to-pseudo *other-vector* (nomirror b-basis a-basis) c-basis d-basis))
 	   ;(velocity-correction-b 0)
+
+           ;;GRAVITATIONAL BACKREACTION:
 	   (velocity-correction-a (- (* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	   
+	   ;;KALB-RAMOND BACKREACTION:
+	   ;(velocity-correction-a 0)
+
+	   ;;GRAVITATIONAL BACKREACTION:
 	   (velocity-correction-c (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))
+      
+	   ;;KALB-RAMOND BACKREACTION:	
+	   ;(velocity-correction-c 0))
+
+      (prog1 (4vector+ (4vector-scale a-basis velocity-correction-a) ;(4vector-scale b-basis velocity-correction-b)
+		       (4vector-scale c-basis velocity-correction-c))
+	(deallocate 4vectors c-basis d-basis)
+	;;These are cached: a-basis b-basis v-basis u-basis
+	))))
+
+(defun b-crossing-direct-new (source-diamond lo-x hi-x)
+  (declare (optimize speed)
+	   (double-float lo-x hi-x))
+  (let* ((L-b (diamond-b-t source-diamond))
+	 (a-basis (diamond-a-wrap-normalized-half source-diamond)) ;e_(u), regardless of mirroring
+	 (b-basis (diamond-b-wrap-normalized-half source-diamond)) ;e_(v).
+	 (c-basis)
+	 (d-basis)
+	 (zeta (4dot-null-same-t a-basis b-basis)))
+    (multiple-value-setq (c-basis d-basis) (find-pseudo-basis (nomirror b-basis a-basis) *observer-vector*))
+    (let* ((observer-part-b (/ (4dot-null *observer-vector* a-basis) zeta))
+	   (b-correction-q (4vector-parallel-p (diamond-a *observer-diamond*) *observer-vector* fudge-coordinates))
+	   ;(hi-y (/ (funcall (if b-correction-q #'+ #'-) hi-x *observer-L*) 2)) ;these apparently broke the optimizer? complained of type ambiguities
+	   ;(lo-y (/ (funcall (if b-correction-q #'+ #'-) lo-x *observer-L*) 2))
+	   (hi-y (if b-correction-q (/ (+ hi-x *observer-L*) 2) (/ (- hi-x *observer-L*) 2)))
+	   (lo-y (if b-correction-q (/ (+ lo-x *observer-L*) 2) (/ (- lo-x *observer-L*) 2)))
+	   (start-to-edge-b
+	    (if b-correction-q
+		(- (/ (4dot-null (diamond-b *observer-diamond*) a-basis) (* 2 zeta)))
+	      (/ (4dot-null (diamond-a *observer-diamond*) a-basis) (* 2 zeta))))
+	   (end-to-edge-b (- start-to-edge-b (* 2 L-b)))
+	   (F-b (* 2 (+ (log-small-ep end-to-edge-b hi-y lo-y observer-part-b)
+			(log-small-ep start-to-edge-b lo-y hi-y observer-part-b))))
+	   (observer-pseudo (null-cartesian-to-pseudo *observer-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   (other-pseudo (null-cartesian-to-pseudo *other-vector* (nomirror b-basis a-basis) c-basis d-basis))
+	   ;(velocity-correction-b 0)
+
+           ;;GRAVITATIONAL BACKREACTION:
+	   (velocity-correction-a (- (* (/ F-b zeta) (4vector-c observer-pseudo) (4vector-c other-pseudo))))
+	   
+	   ;;KALB-RAMOND BACKREACTION:
+	   ;(velocity-correction-a 0)
+
+	   ;;GRAVITATIONAL BACKREACTION:
+	   (velocity-correction-c (* F-b (4vector-c observer-pseudo) (4vector-b other-pseudo))))
+      
+	   ;;KALB-RAMOND BACKREACTION:	
+	   ;(velocity-correction-c 0))
+
       (prog1 (4vector+ (4vector-scale a-basis velocity-correction-a) ;(4vector-scale b-basis velocity-correction-b)
 		       (4vector-scale c-basis velocity-correction-c))
 	(deallocate 4vectors c-basis d-basis)
@@ -488,6 +1274,20 @@
   (if (eq (diamond-left source-diamond) (diamond-right *observer-diamond*))
       (b-crossing-direct source-diamond lo-x hi-x)
     (b-crossing-general source-diamond lo-x hi-x)))
+
+;In the original expressions for the corrections, replace the Fs by their integrand evaluated at the south tip.
+(defun b-crossing-new (source-diamond lo-x hi-x)
+  (if (eq (diamond-left source-diamond) (diamond-right *observer-diamond*))
+      (b-crossing-general-new source-diamond lo-x hi-x)	;-direct-new
+    (b-crossing-general-new source-diamond lo-x hi-x)))
+
+(defun b-crossing-acc (source-diamond lo-x hi-x)
+  (if (eq (diamond-left source-diamond) (diamond-right *observer-diamond*))
+      ;(b-crossing-direct source-diamond lo-x hi-x)
+      ;(and (print "b-crossing-direct not called") (b-crossing-general-acc source-diamond lo-x hi-x))
+       (b-crossing-general-acc source-diamond lo-x hi-x)
+       (b-crossing-general-acc source-diamond lo-x hi-x)))
+
 )
 
 ;; For a given observation and source diamond, and for the minimum value of some null parameter x of the observation
@@ -506,8 +1306,8 @@
   (flet ((hi-x (x &optional y)	;find minimum of L, x, and y if they are not NIL
 	       (if y
 		   (without-compiler-notes ;avoid unused code warnings when y not supplied
-		    (if x (min *observer-L* x y) (min *observer-L* y)))
-		 (if x (min *observer-L* x) *observer-L*))))
+	(if x (min (if *x-limit* *x-limit* *observer-L*) x y) (min (if *x-limit* *x-limit* *observer-L*) y)))
+		 (if x (min (if *x-limit* *x-limit* *observer-L*) x) (if *x-limit* *x-limit* *observer-L*)))))
     (declare (inline hi-x))
     (if (diamond-sw source-diamond)
 	(if (diamond-se source-diamond)	;SW&SE: past crossing ends with right or left tip
@@ -520,6 +1320,7 @@
 	(future-crossing source-diamond min-x (hi-x (diamond-end-x source-diamond))))
       )))
 
+
 ;;Add source diamond to calendar if it has both north neighbors, neither is the observer diamond, and the X
 ;;value at which the source diamond would be advanced as before the limiting X of the observer diamond.
 (defun maybe-null-calendar-add (source-diamond)
@@ -528,8 +1329,32 @@
 	     (diamond-nw source-diamond) (not (eq (diamond-nw source-diamond) *observer-diamond*)))
    (let ((x-cross (diamond-end-x source-diamond)))
      (when (and x-cross			;If observer crosses into future light cone of end
+		(< x-cross (or *x-limit* *observer-L*))) ;before end of observer diamond
+       (calendar-add *null-calendar* x-cross source-diamond)))))
+
+;When keeping the old worldsheet, all diamonds have two northern neighbors. New criteria: instead of considering diamonds with two northern neighbors, we consider diamonds belonging to the intersection ring (this was automatically true before, but not now).
+(defun maybe-null-calendar-add-walk (source-diamond start-x)
+ (when (and (diamond-ne source-diamond) (diamond-nw source-diamond))
+  (when (and (not (nir source-diamond start-x)) (and (not (nir (diamond-ne source-diamond) start-x)) (not (nir (diamond-nw source-diamond) start-x))))
+   (let ((x-cross (diamond-end-x source-diamond)))
+     (when (and x-cross			;If observer crosses into future light cone of end
+		(< x-cross *observer-L*)) ;before end of observer diamond
+       (calendar-add *null-calendar* x-cross source-diamond))))))
+
+(defun maybe-null-calendar-add-evolve (source-diamond old-diamond)
+  (when (and (not (nir source-diamond (diamond-end-x old-diamond))) (and (not (nir (diamond-ne source-diamond) (diamond-end-x old-diamond))) (not (nir (diamond-nw source-diamond) (diamond-end-x old-diamond)))))
+   (let ((x-cross (diamond-end-x source-diamond)))
+     (when (and x-cross			;If observer crosses into future light cone of end
 		(< x-cross *observer-L*)) ;before end of observer diamond
        (calendar-add *null-calendar* x-cross source-diamond)))))
+
+(defun maybe-null-calendar-add-evolve-2 (source-diamond add-x)	;ADD-X instead of (DIAMOND-END-X OLD-DIAMOND). Same result.
+  (when (and (not (nir source-diamond add-x)) (and (not (nir (diamond-ne source-diamond) add-x)) (not (nir (diamond-nw source-diamond) add-x))))
+   (let ((x-cross (diamond-end-x source-diamond)))
+     (when (and x-cross			;If observer crosses into future light cone of end
+		(< x-cross *observer-L*)) ;before end of observer diamond
+       (calendar-add *null-calendar* x-cross source-diamond)))))
+
 
 ;; Walks around an intersection ring, accumulating diamonds' contributions to change to A'/B'.  Additionally finds
 ;; those diamonds with two north neighbors, and adds them to the calendar if their futuremost point's future lightcone
@@ -538,10 +1363,114 @@
   (let ((source-diamond *most-se*)
         (delta-null-vector (make-zero-4vector))) ;The correction to the null vector is initially zero.
     (loop do (4vector-incf delta-null-vector (find-correction source-diamond (- *observer-L*)))
+	  ;do (and (print delta-null-vector) (print (4vector-normalize-time (diamond-a source-diamond))))
+	  do (maybe-null-calendar-add source-diamond) ;Set up to advance this diamond if needed
+	  (when (eq source-diamond *most-se*) (print "The *most-se* diamond is") (print source-diamond) (print "and the correction computed by the walk-ring function is") (print delta-null-vector))
+	  ;do (print source-diamond)
+	  until (eq source-diamond *most-sw*) ;Stops once we have processed *most-sw*
+	  do (setf source-diamond (diamond-e source-diamond)))
+	  ;do (and (print delta-null-vector) (print (4vector-normalize-time (diamond-a source-diamond)))))
+	  ;(print (4vector-incf delta-null-vector (find-correction source-diamond (- *observer-L*)))))
+    delta-null-vector))                 ;Returns the accumulated correction to the null vector thus far
+
+
+
+;;November 2025: we introduce POS and *NUMOFSEGMENTS* in order to compute the acceleration at different points along the observer line. In A-SEGMENT-CHANGE, the intersection ring corresponding to a specific point determined by POS and *NUMOFSEGMENTS* is found. Then, WALK-RING computes the contribution of each source diamond to the acceleration at that point. In this computation, we don't do any integrals.
+
+(defvar *numofsegments* 1)
+
+;;Computes acceleration at a point "pos" on the observer line. It calls FIND-CORRECTION-ACC, which computes the components of the correction vectors in the new way (replacing Fs with Ps). 
+(defun walk-ring-acc (pos)	;pos is the position along the observer line. pos=0 corresponds to the start of the observer line
+  (let ((source-diamond *most-se*)
+        (delta-null-vector (make-zero-4vector))) ;The correction to the null vector is initially zero.
+    (loop do (4vector-incf delta-null-vector (find-correction-acc source-diamond (+ (- *observer-L*) (* pos (/ (* 2.0 *observer-L*) *numofsegments*)))))	;November 2025: call find-correction-acc instead of find-correction
 	  do (maybe-null-calendar-add source-diamond) ;Set up to advance this diamond if needed
 	  until (eq source-diamond *most-sw*) ;Stops once we have processed *most-sw*
 	  do (setf source-diamond (diamond-e source-diamond)))
     delta-null-vector))                 ;Returns the accumulated correction to the null vector thus far
+
+
+;;Computes the correction to the null vectors by walking around the intersection ring corresponding to the point "pos" on the observer line. The corrections are computed in the old way (old formulas, no accelerations). 
+(defun walk-ring-no-acc (pos)	;pos: May 7th, 2026. pos=0 corresponds to the start of the observer line
+  (let ((source-diamond *most-se*)
+	(num-of-source-diamonds 0)	;Number of source diamonds
+        (delta-null-vector (make-zero-4vector))) ;The correction to the null vector is initially zero.
+    (loop do (4vector-incf delta-null-vector (find-correction source-diamond (+ (- *observer-L*) (* pos (/ (* 2.0 *observer-L*) *numofsegments*)))))
+	  do (incf num-of-source-diamonds 1)
+	  do (maybe-null-calendar-add source-diamond) ;Set up to advance this diamond if needed
+	  until (eq source-diamond *most-sw*) ;Stops once we have processed *most-sw*
+	  do (setf source-diamond (diamond-e source-diamond))
+	  ;(print num-of-source-diamonds)
+	  )
+    delta-null-vector))                 ;Returns the accumulated correction to the null vector thus far
+
+
+
+;;Here we decide to go NE or SE based on the following criterion: if the right tip of the source diamond is spacelike separated from the observer point, we go SE. Otherwise, we go NE. The spacetime squared distance Y is positive in the former case.
+(defun walk-ring-kr (start-x)
+  (let ((source-diamond *most-se*)
+        (delta-null-vector (make-zero-4vector))) ;The correction to the null vector is initially zero.
+    (loop for y = (4vector-squared-length-spacelike (observer-relative-to-source (diamond-right source-diamond) start-x))
+          do (4vector-incf delta-null-vector (find-correction-kr source-diamond (- *observer-L*)))
+	  do (maybe-null-calendar-add-walk source-diamond start-x) ;Set up to advance this diamond if needed
+	  until (eq source-diamond *most-sw*) ;Stops once we have processed *most-sw*
+	  do (if (> y 0) (setf source-diamond (diamond-any-se source-diamond)) (setf source-diamond (diamond-ne source-diamond)))) ;Here we update the source diamond.
+	  ;do (print y)
+	  ;do (print source-diamond)
+	  ;(when (nir source-diamond start-x) (print "====================This diamond is NOT a member of the intersection ring.===================")))	
+    delta-null-vector))                 ;Returns the accumulated correction to the null vector thus far
+
+
+
+(defun walk-ring-kr-2 (start-x)
+  (let ((source-diamond *most-se*)
+        (delta-null-vector (make-zero-4vector)) ;The correction to the null vector is initially zero.
+	(counter 0)) ;Will label the source diamond.
+    (loop for y = (4vector-squared-length-spacelike (observer-relative-to-source (diamond-right source-diamond) start-x))
+          do (4vector-incf delta-null-vector (find-correction-11 source-diamond :min-x start-x :max-x (+ start-x 1e-6))) ;Finds acceleration using integrand of Fs
+	  ;do (4vector-incf delta-null-vector (find-acceleration source-diamond start-x))
+	  do (incf counter)
+	  (when (eq *AuxForDebugging* 5)
+	  	;(print "*observer-L* = ")
+	        ;(print *observer-L*)
+		(print source-diamond)
+		(print counter)
+          	(when (eq source-diamond *most-se*) (print "This is *most-se*"))
+		(print (4vector- (diamond-start *observer-diamond*) (diamond-center source-diamond)))
+		(print-crossing-type-2 source-diamond start-x)
+		;(print (4vector-scale (find-acceleration source-diamond start-x) (* 2 *observer-L*)))	;This should be the individual contribution to delta-a-prime
+	  	;(print (4vector-scale (find-correction-11 source-diamond :min-x start-x :max-x (+ start-x 1e-6)) (* 2 *observer-L*)))	;This should be the individual contribution to the null vector
+		;(print (4vector-scale (find-correction-11 source-diamond :min-x start-x :max-x (+ start-x 1e-6)) 1e-6))	;This should be the individual contribution to the null vector if we consider a short observer line
+		(print (find-correction-11 source-diamond :min-x start-x :max-x (+ start-x 1e-6)))  ;This should be the individual contribution to the acceleration
+	  )
+	  ;do (print source-diamond)
+          ;do (print-crossing-type source-diamond)
+	  ;do (print (find-correction-kr source-diamond (- *observer-L*)))
+	  do (maybe-null-calendar-add-walk source-diamond start-x) ;Set up to advance this diamond if needed
+	  ;do (maybe-null-calendar-add source-diamond)	;test
+	  until (eq source-diamond *most-sw*) ;Stops once we have processed *most-sw*
+	  do (if (> y 0) (setf source-diamond (diamond-any-se source-diamond)) (setf source-diamond (diamond-ne source-diamond))) ;Here we update the source diamond.
+	  ;(print (4vector-incf delta-null-vector (find-correction-kr source-diamond (- *observer-L*)))))
+    	  )
+    	  ;do (print y)
+	  ;do (print source-diamond)
+	  ;(when (nir source-diamond start-x) (print "====================This diamond is NOT a member of the intersection ring.===================")))	
+    delta-null-vector))                 ;Returns the accumulated correction to the null vector thus far
+
+
+
+;;Vector joining the source point and the observer point. The observer point is specified via z. The resulting vector is the sum of two vectors: vector1 and vector2.
+;;If we are computing the accleration on points along the midline, as usual, set vector2 to (4vector-scale *observer-vector* (/ z 2)).
+;;If we are computing the accleration on the starting point, set vector2 to (4vector- (diamond-start *observer-diamond*) (observer-diamond-center)).
+(defun observer-relative-to-source (source-point z)
+  (4vector+ (4vector- (observer-diamond-center) source-point) (4vector-scale *observer-vector* (/ z 2)))
+  ;(4vector- (diamond-start *observer-diamond*) source-point)	;Use this if you are computing the acceleration at observer diamond's start.
+)
+
+;;The following function (NIR stands for Not in the Intersection Ring) checks whether the four tips of the source diamond are timelike or spacelike separated from the observer point. If this happens, the source diamond is certainly not a member of the intersection ring. NIR is T if all tips are timelike separated or if all tips are spacelike separated. 
+(defun nir (source-diamond z)
+  (or (and (< (4vector-squared-length-spacelike (observer-relative-to-source (diamond-right source-diamond) z)) 0) (< (4vector-squared-length-spacelike (observer-relative-to-source (diamond-start source-diamond) z)) 0) (< (4vector-squared-length-spacelike (observer-relative-to-source (diamond-left source-diamond) z)) 0) (< (4vector-squared-length-spacelike (observer-relative-to-source (diamond-end source-diamond) z)) 0)) (and (> (4vector-squared-length-spacelike (observer-relative-to-source (diamond-right source-diamond) z)) 0) (> (4vector-squared-length-spacelike (observer-relative-to-source (diamond-start source-diamond) z)) 0) (> (4vector-squared-length-spacelike (observer-relative-to-source (diamond-left source-diamond) z)) 0) (> (4vector-squared-length-spacelike (observer-relative-to-source (diamond-end source-diamond) z)) 0))))
+
 
 ;; Once we have walked an intersection ring, we evolve the observation point along the null midline, changing the
 ;; nature of the intersection ring as we go. As we add each diamond to the worldsheet, we must do two things:
@@ -584,6 +1513,35 @@
 	    (mirror-images (maybe-null-calendar-add e-diamond))))
 	finally (return d-null-vector)))
 
+
+;;EVOLVE-OBSERVER function when backreaction is taken into account.
+(defun evolve-observer-kr ()
+  (loop with d-null-vector = (make-zero-4vector) ;The correction to the null vector is initially zero.
+	until (calendar-empty-p *null-calendar*)
+	do
+	(multiple-value-bind (add-x old-diamond) (calendar-next *null-calendar*) ;Diamond to advance	;CALENDAR-NEXT returns TIME and THING. With the MULTIPLE-VALUE-BIND function, ADD-X is set to TIME and OLD-DIAMOND is set to THING
+	  (let* ((w-diamond (diamond-nw old-diamond))
+		 (e-diamond (diamond-ne old-diamond))
+		 (new-diamond (diamond-ne w-diamond)))	;This is NEW-DIAMOND. It is already there, we don't have to create it.
+	    ;;If the source diamond was *most-sw* or *most-se*, set the variable to old-diamond's ne or nw neighbor
+	    (mirror-images (when (eq old-diamond *most-sw*) (setf *most-sw* (diamond-ne old-diamond))))	;Same?
+	    ;; We are done with the source diamond. Return it.
+	    ;(return-diamond old-diamond)	;Same?
+	    ;; Compute the corrections to the null vector due to the newly added diamond, as well as the new crossing
+	    ;; types of its west and east neighbors.
+	    (4vector-incf d-null-vector
+			  (4vector+ 
+			   (find-correction-kr new-diamond add-x)
+			   (find-correction-kr w-diamond add-x)
+			   (find-correction-kr e-diamond add-x)))
+	    ;; Before: since our diamond has been advanced, neighboring diamonds may belong in calendar
+	    ;; Now: we have to add the new diamond to the calendar
+	    (mirror-images (maybe-null-calendar-add-evolve-2 e-diamond add-x))))
+	    ;(maybe-null-calendar-add-evolve new-diamond old-diamond)))
+	finally (return d-null-vector)))
+
+
+
 ;; Finds the most-sw or most-se diamond in a direct line from the given diamond
 (mirror-images
 
@@ -593,6 +1551,16 @@
           do (setf test-diamond (diamond-sw test-diamond)))
     test-diamond))
 
+
+(defun find-most-se-kr-2 (diamond start-x)
+  (let ((test-diamond (diamond-any-se diamond)))
+    (loop for y = (4vector-squared-length-spacelike (observer-relative-to-source (diamond-right test-diamond) start-x))
+      while (> y 0)	;While right tip of TEST-DIAMOND is spacelike-separated from the observation point, go SE.
+	  do (setf test-diamond (diamond-any-se test-diamond)))
+	  ;do (print test-diamond))
+    test-diamond)) ;As soon as START-X > X (that is, when RIGHT is in the past lightcone of the observer point), stop and return the diamond. This is MOST-SE. 
+
+							
 ;; Finds the correction to a single segment of a. Returns a value in units of NGmu.
 ;; For b-segment-change, b-hats and b-dsigmas come first in argument list
 (defun a-segment-change (a-hats a-dsigmas b-hats b-dsigmas iter-a
@@ -619,7 +1587,67 @@
 		for next = (diamond-e d) ;Must get next diamond before returning D
 		do (return-diamond d)))))
     d-a-prime))
-)                                       ;mirror-images
+
+;;A-SEGMENT-CHANGE-ACC is used to compute the loss of length when the correction to the null vectors is found as a*2L (a is the acceleration) rather than by integration. 
+(defun a-segment-change-acc (a-hats a-dsigmas b-hats b-dsigmas iter-a pos
+				&key ((:observer-a *observer-diamond-center-a*) *observer-diamond-center-a*))
+  (mirror-images (check-dsigmas a-dsigmas))
+  (let ((d-a-prime (make-zero-4vector))
+	(*other-vector* (3to4vector (aref a-hats iter-a) 1.0))) ;Unit null vector in a direction.  Doesn't depend on b.
+    (dotimes (iter-b (length b-hats))	;Loop over b's that combine with this a.
+      (let* ((*observer-vector* (3to4vector (aref b-hats iter-b) 1.0)) ;The direction which the observer point moves
+	     (*observer-L* (/ (aref b-dsigmas iter-b) 2.0))	      ;The length of the observer line segment
+	     (*segment-direction* :a)
+	     *observer-diamond*)				      ;Must bind here
+	(create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas ;Sets *observer-diamond*
+			     :b-hats b-hats :b-dsigmas b-dsigmas
+			     :start-a iter-a :start-b iter-b :start-x (+ (- *observer-L*) (* pos (/ (* 2.0 *observer-L*) *numofsegments*))))	; :start-x (- *observer-L*)
+	(make-null-calendar *observer-L* (length a-hats))
+        ;; Find and set the *most-sw* and *most-se* diamonds in the ring. These will be the ending and starting
+        ;; points, respectively, of the walk-ring function.
+	(mirror-image-let ((*most-sw* (find-most-sw *observer-diamond*)))
+	  ;(4vector-incf d-a-prime (walk-ring))	    ;Find the total correction from all diamonds existing now.
+	  (4vector-incf d-a-prime (4vector-scale (walk-ring-acc pos) (/ (* 2 *observer-L*) *numofsegments*))) ;November 2025: now walk-ring computes acceleration, so we have to multiply by the length (2L if *numofsegments*=1) in order to get the corrections to the null vectors
+	  ;(4vector-incf d-a-prime (evolve-observer))		;Evolve for one cycle
+	  (loop for d = (diamond-e *observer-diamond*) then next ;Return all diamonds remaining in ring
+		until (eq d *observer-diamond*)
+		for next = (diamond-e d) ;Must get next diamond before returning D
+		do (return-diamond d)))))
+    d-a-prime))
+
+
+;;A-SEGMENT-CHANGE-NO-ACC is used to find the correction to the null vectors from integration along *numofsegments* observer lines.
+(defun a-segment-change-no-acc (a-hats a-dsigmas b-hats b-dsigmas iter-a pos	;Added argument pos (position along observer line: 0,1,...,*numofsegments*-1)
+				&key ((:observer-a *observer-diamond-center-a*) *observer-diamond-center-a*))
+  (mirror-images (check-dsigmas a-dsigmas))
+  (let ((d-a-prime (make-zero-4vector))
+	(*other-vector* (3to4vector (aref a-hats iter-a) 1.0))) ;Unit null vector in a direction.  Doesn't depend on b.
+    (dotimes (iter-b (length b-hats))	;Loop over b's that combine with this a.
+      (let* ((*observer-vector* (3to4vector (aref b-hats iter-b) 1.0)) ;The direction which the observer point moves
+	     (*observer-L* (/ (aref b-dsigmas iter-b) 2.0))	      ;The length of the observer line segment
+	     (*segment-direction* :a)
+	     *observer-diamond*)				      ;Must bind here
+	;(print "iter-b=")
+	;(print iter-b)
+	(create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas ;Sets *observer-diamond*
+			     :b-hats b-hats :b-dsigmas b-dsigmas
+			     :start-a iter-a :start-b iter-b :start-x (+ (- *observer-L*) (* pos (/ (* 2.0 *observer-L*) *numofsegments*))))	;:start-x (- *observer-L*)
+	(make-null-calendar (* *observer-L* 1) (length a-hats))
+        (when *x-limit* (setf *x-limit* (* *observer-L* (- (/ (* 2.0 pos) *numofsegments*) 1)))) ;In order to integrate over a segment of length 2L/N (L is *observer-L* and N is *numofsegments*)
+	;; Find and set the *most-sw* and *most-se* diamonds in the ring. These will be the ending and starting
+        ;; points, respectively, of the walk-ring function.
+	(mirror-image-let ((*most-sw* (find-most-sw *observer-diamond*)))
+	  (4vector-incf d-a-prime (walk-ring-no-acc pos))	    ;Find the total correction from all diamonds existing now.
+	  ;(4vector-incf d-a-prime (evolve-observer))		;Evolve for one cycle
+	  (loop for d = (diamond-e *observer-diamond*) then next ;Return all diamonds remaining in ring
+		until (eq d *observer-diamond*)
+		for next = (diamond-e d) ;Must get next diamond before returning D
+		do (return-diamond d)))))
+    d-a-prime))
+
+
+)    ;mirror-images
+
 
 ;; Calculates the effect of gravitational backreaction on a loop specified by the input a and b hats and dsigmas.
 ;; We have let the effect accumulate over many oscillations, and so the scaling parameter is NGmu.
@@ -654,6 +1682,36 @@
 		 ;;(format t "New a' ~S, a-hat ~S~%" (aref new-a-primes iter-a) (aref new-a-hats iter-a))
 		 )))))
     (values new-a-hats new-a-dsigmas new-b-hats new-b-dsigmas)))
+
+;;This new version of GRAVITATIONAL-BACKREACTION uses A-SEGMENT-CHANGE-ACC and prints the final length (total new sigma)
+(defun gravitational-backreaction-acc (a-hats a-dsigmas b-hats b-dsigmas NGmu)
+  (mirror-images (check-dsigmas a-dsigmas))
+  (mirror-image-let ((new-a-hats (make-array (length a-hats)))
+		     (new-a-dsigmas (make-array (length a-hats) :element-type 'double-float)))
+    ;; We want to modify each segment of a, so loop over them
+    (mirror-images
+     (thread-dispatch (length a-hats) *threads*
+       #'(lambda (iter-a)
+	   (with-local-resources
+	       ;; As we loop over a, we must evolve each a segment over one oscillation, accumulating changes as we go
+	    (let ((d-a-prime (4vector-scale (a-segment-change-acc a-hats a-dsigmas b-hats b-dsigmas iter-a 0 :observer-a 0.0001) NGmu)))
+	      ;;(format t "~S~%" (4dot (3to4vector (aref a-hats iter-a) 1) d-a-prime))
+	      ;;(if (< 0 (4vector-t d-a-prime)) (format t "~S-~D: ~f~%" :a iter-a (4vector-t d-a-prime)))
+	      ;;(format t "starting ~S-~D~%" :a iter-a)
+		 ;; With the correction to this segment of a-prime, we may find the new a-prime, as well as the new
+		 ;; a-hat and a-d-sigma values.
+		 ;; The a-hats must be explicitly set to unit length.  Just dividing by 1+Delta as we did previously  
+		 ;; introduces errors in the length of order (NGmu)^2, because adding the spatial parts of A and delta-A
+		 ;; changes the length instead of just rotating the vector.
+		 (setf (aref new-a-hats iter-a) (3vector-normalize
+						 (3vector+ (aref a-hats iter-a) (4to3vector d-a-prime)))
+		       (aref new-a-dsigmas iter-a) (* (aref a-dsigmas iter-a) (1+ (4vector-t d-a-prime))))
+		 ;;(format t "Old dsigma: ~S | New dsigma: ~S~%" (aref a-dsigmas iter-a) (aref new-a-dsigmas iter-a))
+		 ;;(format t "New a' ~S, a-hat ~S~%" (aref new-a-primes iter-a) (aref new-a-hats iter-a))
+		 (format t "Total new sigma: ~S~%" (total-sigma new-a-dsigmas))
+		 )))))
+    (values new-a-hats new-a-dsigmas new-b-hats new-b-dsigmas)))
+
 
 ;;Acceleration of loop according to backreaction calculation
 ;;The loop velocity is v = sum(da_i)/L.  In the initial conditions it is zero.  Thus a = dv/dt = 1/L sum(dda_i/dt)
@@ -2241,8 +3299,105 @@
 			  (gravitational-backreaction a-hats a-dsigmas b-hats b-dsigmas NGmu))
      (format t "Length fraction lost: ~S~%~%" (- 1 (/ (total-sigma b-dsigmas) L)))
      )))
-		     
-;;Explict min-x, max-x
+		    
+;;July 2025: print crossing type
+(defun print-crossing-type (source-diamond)
+  (if (diamond-sw source-diamond)
+      (if (diamond-se source-diamond)	;SW&SE: past-type.
+	  (print "Past crossing")
+	  (print "u crossing"))	;SW&NE (u-type/b-type). 
+    (if (diamond-se source-diamond)	;SE&NW (v-type/a-type).
+	(print "v crossing")
+        (print "Future crossing")))) ;NW&NE (future-type)
+
+(defun print-crossing-type-2 (source-diamond min-x)
+  (if (not (nir (diamond-any-sw source-diamond) min-x)) ;If SW is a member of the intersection ring...
+        (if (not (nir (diamond-any-se source-diamond) min-x)) ;...and if SE is also a member of the intersecion ring...
+            (print "Past crossing") ;...compute past-crossing correction.
+            (print "u crossing")) ;If SE is not a member, compute u-crossing correction.
+        (if (not (nir (diamond-any-se source-diamond) min-x)) ;If SW is not a member but SE is...
+            (print "v crossing") ;...compute v-crossing correction.
+            (print "Future crossing")) ;If SE is not a member, compute future-type correction.
+    )
+)
+
+
+(defun find-acceleration (source-diamond min-x)
+ (if (not (nir (diamond-any-sw source-diamond) min-x)) ;If SW is a member of the intersection ring...
+          (if (not (nir (diamond-any-se source-diamond) min-x)) ;...and if SE is also a member of the intersecion ring...
+              (past-crossing-acceleration source-diamond) ;...compute past-crossing correction.
+              (b-crossing-acceleration source-diamond)) ;If SE is not a member, compute u-crossing correction.
+          (if (not (nir (diamond-any-se source-diamond) min-x)) ;If SW is not a member but SE is...
+              (a-crossing-acceleration source-diamond) ;...compute v-crossing correction.
+              (future-crossing-acceleration source-diamond)) ;If SE is not a member, compute future-type correction.
+ ))
+
+(defun find-correction-11 (source-diamond &key min-x max-x)
+  (if (not (nir (diamond-any-sw source-diamond) min-x)) ;If SW is a member of the intersection ring...
+          (if (not (nir (diamond-any-se source-diamond) min-x)) ;...and if SE is also a member of the intersecion ring...
+              (past-crossing-acc source-diamond min-x max-x) ;...compute past-crossing correction.
+              (b-crossing-acc source-diamond min-x max-x)) ;If SE is not a member, compute u-crossing correction.
+          (if (not (nir (diamond-any-se source-diamond) min-x)) ;If SW is not a member but SE is...
+              (a-crossing-acc source-diamond min-x max-x) ;...compute v-crossing correction.
+              (future-crossing-acc source-diamond min-x max-x)) ;If SE is not a member, compute future-type correction.
+    ))
+
+
+(defun find-correction-acc (source-diamond min-x)
+  (declare (optimize speed)
+	   (double-float min-x))
+  ;; If the direction of integration is common to one or the other of the source null vectors,
+  ;; the acceleration vanishes. (This relies on the total derivative vanishing!)
+  (when (or (< (abs (4dot-null-same-t (diamond-a-wrap-normalized source-diamond) *observer-vector*))
+	       fudge-coordinates)
+            (< (abs (4dot-null-same-t (diamond-b-wrap-normalized source-diamond) *observer-vector*))
+	       fudge-coordinates))
+    (return-from find-correction-acc zero-4vector))
+  (flet ((hi-x (x &optional y)	;find minimum of L, x, and y if they are not NIL
+	       (if y
+		   (without-compiler-notes ;avoid unused code warnings when y not supplied
+		    (if x (min *observer-L* x y) (min *observer-L* y)))
+		 (if x (min *observer-L* x) *observer-L*))))
+    (declare (inline hi-x))
+    (if (diamond-sw source-diamond)
+	(if (diamond-se source-diamond)	;SW&SE: past crossing ends with right or left tip
+	    (past-crossing-acc source-diamond min-x (hi-x (diamond-left-x source-diamond) (diamond-right-x source-diamond)))
+	  ;;SW&NE: b-crossing ends with left tip
+	  (b-crossing-acc source-diamond min-x (hi-x (diamond-left-x source-diamond))))
+      (if (diamond-se source-diamond)	;SE&NW: a-crossing ends with right tip
+	  (a-crossing-acc source-diamond min-x (hi-x (diamond-right-x source-diamond)))
+	;;NW&NE: future-crossing ends with diamond end
+	(future-crossing-acc source-diamond min-x (hi-x (diamond-end-x source-diamond))))
+      )))
+
+
+(defun find-correction-kr (source-diamond min-x)
+  (declare (optimize speed)
+	   (double-float min-x))
+  ;; If the direction of integration is common to one or the other of the source null vectors,
+  ;; the acceleration vanishes. (This relies on the total derivative vanishing!)
+  (when (or (< (abs (4dot-null-same-t (diamond-a-wrap-normalized source-diamond) *observer-vector*))
+	       fudge-coordinates)
+            (< (abs (4dot-null-same-t (diamond-b-wrap-normalized source-diamond) *observer-vector*))
+	       fudge-coordinates))
+    (return-from find-correction-kr zero-4vector))
+  (flet ((hi-x (x &optional y)	;find minimum of L, x, and y if they are not NIL
+	       (if y
+		   (without-compiler-notes ;avoid unused code warnings when y not supplied
+		    (if x (min *observer-L* x y) (min *observer-L* y)))
+		 (if x (min *observer-L* x) *observer-L*))))
+    (declare (inline hi-x))
+    (if (not (nir (diamond-any-sw source-diamond) min-x)) ;If SW is a member of the intersection ring...
+        (if (not (nir (diamond-any-se source-diamond) min-x)) ;...and if SE is also a member of the intersecion ring...
+            (past-crossing-new source-diamond min-x (hi-x (diamond-left-x source-diamond) (diamond-right-x source-diamond))) ;...compute past-crossing correction.
+            (b-crossing-new source-diamond min-x (hi-x (diamond-left-x source-diamond)))) ;If SE is not a member, compute u-crossing correction.
+        (if (not (nir (diamond-any-se source-diamond) min-x)) ;If SW is not a member but SE is...
+            (a-crossing-new source-diamond min-x (hi-x (diamond-right-x source-diamond))) ;...compute v-crossing correction.
+            (future-crossing-new source-diamond min-x (hi-x (diamond-end-x source-diamond)))) ;If SE is not a member, compute future-type correction.
+    )))
+
+
+;;Explicit min-x, max-x
 (defun find-correction-1 (source-diamond &key min-x max-x)
   (if (diamond-sw source-diamond)
       (if (diamond-se source-diamond)	;SW&SE: past-type.
@@ -2252,30 +3407,64 @@
 	(a-crossing source-diamond min-x max-x)
       (future-crossing source-diamond min-x max-x)))) ;NW&NE (future-type)
 
+
 ;;Infinitesimal amount of observer line
-(defun walk-ring-change-1 (min-x &optional (epsilon 1e-6))
+(defun walk-ring-change-1 (min-x &optional (epsilon 1e-6))	;(epsilon 1e-6)	(epsilon 0.00881687)
   (let ((diamond *most-se*)
-        (delta-null-vector (make-zero-4vector))) ;The correction to the null vector is initially zero.
+        (delta-null-vector (make-zero-4vector)) ;The correction to the null vector is initially zero.
+	(counter 0))	;Will label the source diamond.
     (loop
       do (4vector-incf delta-null-vector (find-correction-1 diamond :min-x min-x :max-x (+ min-x epsilon)))
+      do (incf counter)
+      do (print diamond)
+      do (print counter)
+      (when (eq diamond *most-se*) (print "This is *most-se*"))
+      do (print (4vector- (diamond-start *observer-diamond*) (diamond-center diamond)))
+      do (print-crossing-type diamond)
+      do (print (find-correction-1 diamond :min-x min-x :max-x (+ min-x epsilon)))
       until (eq diamond *most-sw*) ;Stops once we have processed *most-sw*
       do (setf diamond (diamond-e diamond)))
     (4vector-scale delta-null-vector (/ epsilon))))
+
+
 
 ;;Find rate of change for a single observer position
 ;;start-x is is the x value on the observer line, between -L and L.
 ;;For b-segment-change-1, b-hats and b-dsigmas come first in argument list and iter-b comes before iter-a
 (mirror-images
 
-(defun a-segment-change-1 (a-hats a-dsigmas b-hats b-dsigmas iter-a iter-b start-x &key (delta 1e-6))
+(defun a-segment-change-1 (a-hats a-dsigmas b-hats b-dsigmas iter-a iter-b start-x &key (delta 1e-6))	;(delta 1e-6) (delta 0.00881687)
   (mirror-images (check-dsigmas a-dsigmas))
   (let* ((*observer-vector* (3to4vector (aref b-hats iter-b) 1.0)) ;The direction which the observer point moves
 	 (*observer-L* (/ (aref b-dsigmas iter-b) 2.0))	      ;The length of the observer line segment
+	 (*other-vector* (3to4vector (aref a-hats iter-a) 1.0))	;June 2025
 	 *observer-diamond*)
-    (mirror-image-let ((*most-sw* (find-most-sw *observer-diamond*)))
-      (create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas :b-hats b-hats :b-dsigmas b-dsigmas
-			   :start-a iter-a :start-b iter-b :start-x start-x)
+ 
+;(when (eq *AuxForDebugging* 7) (setf *my-diamond* *observer-diamond*))
+
+ (create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas :b-hats b-hats :b-dsigmas b-dsigmas
+			   :start-a iter-a :start-b iter-b :start-x start-x);June 2025: this piece was taken out of mirror-image-let and moved before find-most-sw ···	
+
+(when (eq *AuxForDebugging* 7) (setf *my-diamond* *observer-diamond*))
+
+ (mirror-image-let ((*most-sw* (find-most-sw *observer-diamond*)))
       (walk-ring-change-1 start-x delta))))
+
+
+;This function does the same as a-segment-change-1, but sets *observer-diamond-center-a* to 0. Then, we should obtain the intersection ring corresponding to the observer point at the start of the observer diamond.
+(defun a-segment-change-11 (a-hats a-dsigmas b-hats b-dsigmas iter-a iter-b start-x &key (delta 1e-6) (*observer-diamond-center-a* 0.0))	;(delta 1e-6)	(delta 0.00881687)
+  (mirror-images (check-dsigmas a-dsigmas))
+  (let* ((*observer-vector* (3to4vector (aref b-hats iter-b) 1.0)) ;The direction which the observer point moves
+	 (*observer-L* (/ (aref b-dsigmas iter-b) 2.0))	      ;The length of the observer line segment
+	 (*other-vector* (3to4vector (aref a-hats iter-a) 1.0))	;June 2025
+         *observer-diamond*)
+   
+ (create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas :b-hats b-hats :b-dsigmas b-dsigmas
+			   :start-a iter-a :start-b iter-b :start-x start-x);June 2025: this piece was taken out of mirror-image-let and moved before find-most-sw ···	
+(mirror-image-let ((*most-sw* (find-most-sw *observer-diamond*)))
+      (walk-ring-change-1 start-x delta))))
+
+
 
 (defun test-a-segment-change (theta count &key perturbation (segment 0))
   (multiple-value-bind (a-hats a-dsigmas b-hats b-dsigmas) (make-gv-hats theta count :perturbation perturbation)
@@ -2293,6 +3482,9 @@
     (a-segment-change-1 a-hats a-dsigmas b-hats b-dsigmas
 			a-segment b-segment observer-b)))
 
+
+(defvar *x-limit* t)
+
 (defun a-segment-change-single-diamond (a-hats a-dsigmas b-hats b-dsigmas iter-a iter-b)
   (mirror-images (check-dsigmas a-dsigmas))
   (let* ((d-a-prime (make-zero-4vector))
@@ -2300,17 +3492,71 @@
 	 (*observer-vector* (3to4vector (aref b-hats iter-b) 1.0)) ;The direction which the observer point moves
 	 (*observer-L* (/ (aref b-dsigmas iter-b) 2.0))	      ;The length of the observer line segment
 	 *observer-diamond*)
+    ;(print *observer-diamond*)
     (create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas :b-hats b-hats :b-dsigmas b-dsigmas
 			 :start-a iter-a :start-b iter-b :start-x (- *observer-L*))
+    ;(print *observer-diamond*)
     (make-null-calendar *observer-L* (length a-hats))
-    (mirror-image-let ((*most-sw* (find-most-sw *observer-diamond*)))
+    (mirror-image-let ((*most-se* (find-most-se *observer-diamond*)))	;sw
       (4vector-incf d-a-prime (walk-ring))
-      (4vector-incf d-a-prime (evolve-observer))
+      ;(4vector-incf d-a-prime (evolve-observer))
+      (print (4vector-normalize-time (diamond-a *most-se*)))
+      (print (4vector-normalize-time (diamond-b *most-se*)))
+      (print (find-correction *most-se* (- *observer-L*)))
       (loop for d = (diamond-e *observer-diamond*) then next
 	    until (eq d *observer-diamond*)
 	    for next = (diamond-e d)
 	    do (return-diamond d)))
     d-a-prime))
+
+
+(defvar *my-diamond*)
+(defvar *AuxForDebugging* 5)
+
+;;Correction to A' for a single diamond when backreaction is considered. 
+(defun a-segment-change-single-diamond-kr (*observer-diamond*) 
+  (let* ((d-a-prime (make-zero-4vector))
+	 (*other-vector* (diamond-a *observer-diamond*))	;This is A'
+         (*observer-vector* (diamond-b *observer-diamond*))	;This is B'
+         (*observer-L* (3vector-length (4to3vector *observer-vector*))))	;LB or 2*LB?
+    ;(create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas :b-hats b-hats :b-dsigmas b-dsigmas
+    ;			 :start-a iter-a :start-b iter-b :start-x (- *observer-L*))
+    (setf (diamond-end *observer-diamond*) (compute-diamond-end-flat *observer-diamond*))	;This will be needed by FIND-MOST-SE-KR and WALK-RING-KR in order to find the center of the observer diamond. In turn, this point is needed in order to compute x, or in order to determine whether the right tip of the source diamond is spacelike-separated from the observer point. This information is used as a criterion to go SE or NE.
+    (make-null-calendar *observer-L* 230)	;Why 230? 
+    (mirror-image-let ((*most-se* (find-most-se-kr-2 *observer-diamond* (- *observer-L*))))
+      (4vector-incf d-a-prime (walk-ring-kr (- *observer-L*))) ;How to specify direction? DIRECTION argument appears in FIND-MOST-SE-KR and WALK-RING-KR because we calculate X using CHOOSE-MIRROR-IMAGE in both functions.
+      (4vector-incf d-a-prime (evolve-observer-kr)))
+    d-a-prime))
+
+
+(defun a-segment-change-single-diamond-kr-2 (*observer-diamond*) 
+  (let* ((d-a-prime (make-zero-4vector))
+	 (*other-vector* (4vector-normalize-time (diamond-a *observer-diamond*)))	;This is A'	;October 21st 2025: I chose these vectors to have unit time component.
+         (*observer-vector* (4vector-normalize-time (diamond-b *observer-diamond*)))	;This is B'
+         ;(*observer-L* (3vector-length (4to3vector *observer-vector*)))
+	 (*observer-L* (* 0.5 (3vector-length (4to3vector (diamond-b *observer-diamond*)))))	;October 21st 2025
+	)	
+    ;(create-initial-ring :a-hats a-hats :a-dsigmas a-dsigmas :b-hats b-hats :b-dsigmas b-dsigmas
+    ;			 :start-a iter-a :start-b iter-b :start-x (- *observer-L*))
+    (setf (diamond-end *observer-diamond*) (compute-diamond-end-flat *observer-diamond*))	;This will be needed by FIND-MOST-SE-KR and WALK-RING-KR in order to find the center of the observer diamond. In turn, this point is needed in order to compute x, or in order to determine whether the right tip of the source diamond is spacelike-separated from the observer point. This information is used as a criterion to go SE or NE.
+    (make-null-calendar *observer-L* 230)	;Why 230?
+    (mirror-image-let ((*most-se* (find-most-se-kr-2 *observer-diamond* (- *observer-L*))))	
+      ;(when (eq *AuxForDebugging* 5) (print (find-correction *most-se* (- *observer-L*))) (print (find-correction-kr *most-se* (- *observer-L*))))
+	(4vector-incf d-a-prime (walk-ring-kr-2 (- *observer-L*))) 
+      ;(4vector-incf d-a-prime (evolve-observer-kr)) ;If we are computing the acceleration only at the start of observer diamond, we don't have to move along the observer line
+      ;(when (eq *AuxForDebugging* 5) (print (4vector-normalize-time (diamond-a (find-most-se-kr-2 *observer-diamond* (- *observer-L*))))) (print (4vector-normalize-time (diamond-b (find-most-se-kr-2 *observer-diamond* (- *observer-L*))))) (print (4vector-normalize-time (diamond-a *most-se*))))
+      ;(when (eq *AuxForDebugging* 5) (print (find-correction *most-se* (- *observer-L*))) (print (find-correction-kr *most-se* (- *observer-L*))))
+      (when (eq *AuxForDebugging* 5) (setf *my-diamond* *observer-diamond*) (print d-a-prime) (print (4vector-scale d-a-prime (* 2 *observer-L*))) (print (current-time)) (setf *AuxForDebugging* 6)) 
+     )
+    ;(when (eq *AuxForDebugging* 5) (setf *my-diamond* *observer-diamond*) (print d-a-prime) (print (current-time)) (setf *AuxForDebugging* 6))
+    ;(setf *my-diamond* *observer-diamond*)
+    ;(when (and (eq (diamond-start *observer-diamond*) (diamond-start *my-diamond*)) (eq (diamond-left *observer-diamond*) (diamond-left *my-diamond*)) (eq (diamond-end *observer-diamond*) (diamond-end *my-diamond*)) (eq (diamond-right *observer-diamond*) (diamond-right *my-diamond*))) (print d-a-prime))
+    (4vector-scale d-a-prime 
+     ;(/ (* 2 *observer-L*) 1e-6)
+     (* 2 *observer-L*)
+     )))
+
+
 )
 
 

@@ -118,8 +118,23 @@
 	 (advance-diamond diamond))))
 
 
+(define-simulate-variable *save-old-diamonds* t)	;If set, saves the old diamonds in the OLD-SE and OLD-SW slots of the diamond data structure.
+(define-simulate-variable *output-radius* t)		;If set, creates a file with the radius of the loop as a function of time (length of loop divided by 2*PI)
 
-;;Move this diamond forward in time.
+(defun kr-switch-circle ()
+  (let* ((R0 1.0)		;Initial radius of the loop
+	 (N 1)			;Number of oscillations
+	 (st (* N (* pi R0))))
+    (> (current-time) st)))	;ST is the switch time, which is defined as the period of the loop. When the loop has oscillated once, turn on backreaction. 
+
+(defun kr-switch-single-loop ()
+  (let* ((L 2.07626)
+	 ;(L (loop-length (longest-loop)))	;Invariant length of the loop
+	 (N 1)					;Number of oscillations without backreaction
+	 (st (* N (/ L 2))))			;Switch time (after N oscillations, turn on backreaction)
+    (>= (current-time) st)))
+
+;Move this diamond forward in time.
 (defun advance-diamond (diamond)
   (with-modification-group
    (let* ((east (diamond-ne diamond))
@@ -169,12 +184,10 @@
 	   ((eq east :BHeatit) (advance-diamond-BH-right diamond)) 
 	   ;;see BH-String.lisp for function advance-diamond-BH-left/right
 	   (t
-	    (advance-diamond-1 west east diamond))))
-   (discard-object diamond)   ;Get rid of old diamond
+	    (advance-diamond-1 west east diamond)))) 
+   (discard-diamond diamond (not *save-old-diamonds*))   ;Get rid of old diamond if save-old-diamonds is not set
    (incf *advance-diamond-count*)
    ))
-
-
 
 ;;Create a new diamond given the predecessors on the west and east and add it to the calendar.
 ;;PREDECESSOR is the diamond from which this one was made, or NIL if this diamond is being created in initialization.  
@@ -195,21 +208,27 @@
       (setf (tag-last-position tag) (globalize-position (diamond-left east)))) ;Position of engulfment
     (unless deletep			;Normal advancement
       (report-progress ".")		;Normal advancement
-      (let ((new (make-diamond :start (diamond-left east)
-			       :left  (diamond-end west)
-			       :right (diamond-end east)
-			       :sw west 
-			       :se east
+      (let ((new (make-diamond :start (diamond-left east)	;the past tip of the new diamond is the left tip of EAST (NE neighbor of the old source diamond) 
+			       :left  (diamond-end west)	;the left tip of the new diamond is the future tip of WEST (NW neighbor of the old source diamond)
+			       :right (diamond-end east)	;the right tip of the new diamond is the future tip of the NE neighbor of the old source diamond
+			       :sw west 			;the SW neighbor of the new diamond is WEST
+			       :se east				;the SE neighbor of the new diamond is EAST
 			       :tag tag
 			       :a-kink-created (diamond-a-kink-created west)
 			       :b-kink-created (diamond-b-kink-created east)
 			       :countup count
 			       :inertp inertp)))
-	(setf (diamond-nw east) new
-	      (diamond-ne west) new
-	      (diamond-se west) nil
-	      (diamond-sw east) nil)
-	(setf (diamond-end new) (compute-diamond-end new))
+	(when *save-old-diamonds*	;SAVE OLD DIAMONDS
+	  (setf (diamond-old-se west) predecessor  ;this keeps the SE neighbor of WEST (i.e., the old diamond)
+		(diamond-old-sw east) predecessor)) ;this keeps the SW neighbor of EAST (i.e., the old diamond)
+	(setf (diamond-nw east) new	;the NW neighbor of EAST is the new diamond
+	      (diamond-ne west) new	;the NE neighbor of WEST is the new diamond
+	      (diamond-se west) nil	;the SE neighbor of the NW neighbor of the old source diamond is the old diamond
+	      (diamond-sw east) nil)	;the SW neighbor of the NE neighbor of the old source diamond is the old diamond      	
+	(if (kr-switch-circle) (setf (diamond-end new) (compute-diamond-end-kr new)) (setf (diamond-end new) (compute-diamond-end-flat new)))	;COMPUTE-DIAMOND-END-KR
+	;(if (kr-switch-single-loop) (setf (diamond-end new) (compute-diamond-end-kr new)) (setf (diamond-end new) (compute-diamond-end-flat new)))
+	;(when *output-radius* (radius-as-function-of-time-2 (current-time) (/ (loop-length (longest-loop)) (* 2.0 pi))))
+	;(when *output-radius* (radius-as-function-of-time-2 (current-time) 14.0))
 	(handle-new-diamond new :predecessor predecessor)
 	new))))				;return new diamond
 

@@ -1832,3 +1832,15 @@
 (defun 3vector-distance-wrap (p1 p0)
   (3vector-distance (standardize-position p1 p0) p0))
 
+
+;;Circular loop. File with two columns: time and radius of the loop
+(defun radius-as-function-of-time (directory a b)	;a is time, b is radius
+  (let* ((stream (open (concatenate 'string directory "/radius-as-function-of-time.txt") :direction :output :if-does-not-exist :create :if-exists :supersede)))
+    (format stream "~f ~10f ~%" a b)
+    (close stream)))
+
+(defun radius-as-function-of-time-2 (a b)	;A will be (CURRENT-TIME) and B will be the radius of the loop
+  (with-open-file (my-stream "radius-as-function-of-time.txt" :direction :output :if-does-not-exist :create :if-exists :append)
+    (format my-stream "~f ~10f ~%" a b)))
+
+
